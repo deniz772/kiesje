@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.4';
+  const VERSION = '1.5';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -13,7 +13,7 @@
     set(key, value) { try { localStorage.setItem('kiesje.' + key, JSON.stringify(value)); kept = true; } catch (e) { if (key !== 'live') kept = false; } },
   };
   const known = (list, v) => (Array.isArray(v) ? list.map((x) => x[0]).filter((id) => v.includes(id)) : []);
-  const state = { theme: 'auto', services: [], genres: [], type: 'all', shelf: 'film', list: {}, seen: {}, key: '' };
+  const state = { theme: 'auto', services: [], genres: [], type: 'all', source: 'new', shelf: 'film', list: {}, seen: {}, key: '' };
   /* The kijklijst and Gezien keep the whole title, because the offer of tomorrow may no longer have it.
      Up to version 1.3 only the name was kept. */
   function shelfOf(saved) {
@@ -30,7 +30,7 @@
     Object.assign(state, {
       theme: ['light', 'dark'].includes(from('theme')) ? from('theme') : 'auto',
       services: known(SERVICES, from('services')), genres: known(GENRES, from('genres')),
-      type: ['film', 'serie'].includes(type) ? type : 'all', shelf: from('shelf') === 'serie' ? 'serie' : 'film',
+      type: ['film', 'serie'].includes(type) ? type : 'all', source: from('source') === 'list' ? 'list' : 'new', shelf: from('shelf') === 'serie' ? 'serie' : 'film',
       list: shelfOf(from('list')), seen: shelfOf(from('seen')),
       key: typeof key === 'string' ? key : '',
     });
@@ -76,15 +76,15 @@
     if (DEMO) return;
     if (!state.key || !state.services.length) {
       live.run++;
-      if (live.titles || live.busy || live.failed) { Object.assign(live, { titles: null, sig: '', busy: false, failed: '' }); resetWheel(); render(); }
+      if (live.titles || live.busy || live.failed) { Object.assign(live, { titles: null, sig: '', busy: false, failed: '' }); newOffer(); render(); }
       return;
     }
     const sig = signature();
     if (sig === live.sig) return;
     const saved = LS.get('live', null), run = ++live.run;
-    if (saved && saved.sig === sig && Array.isArray(saved.titles)) { Object.assign(live, { titles: saved.titles, sig, busy: false, failed: '' }); resetWheel(); render(); return; }
+    if (saved && saved.sig === sig && Array.isArray(saved.titles)) { Object.assign(live, { titles: saved.titles, sig, busy: false, failed: '' }); newOffer(); render(); return; }
     Object.assign(live, { sig, busy: true, failed: '' });
-    resetWheel(); render();
+    newOffer(); render();
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
     try {
       const jobs = [];
@@ -121,7 +121,7 @@
       Object.assign(live, { titles: null, busy: false, failed: e.status === 401 ? 'De sleutel klopt niet. Kijk hem na bij TMDB.' : 'Het live aanbod ophalen lukt nu niet. Je ziet de vaste selectie.' });
       if (e.status !== 401) setTimeout(() => { if (run === live.run) live.sig = ''; }, 30000); // may try again after a while
     } finally { clearTimeout(timer); }
-    resetWheel(); render();
+    newOffer(); render();
   }
 
   // ---------------------------------------------------------------- the wheel
@@ -161,9 +161,17 @@
       return `<g class="slice" data-i="${i}">${shape}<text transform="rotate(${a})" text-anchor="end" fill="${ink}" font-size="${fs}">${lines.map((l, k) => `<tspan x="84" y="${((k - (lines.length - 1) / 2) * fs * 1.08 + fs * 0.35).toFixed(2)}">${esc(l)}</tspan>`).join('')}</text></g>`;
     }).join('')}${[...Array(24)].map((_, i) => `<circle cx="${p(i * 15, 97).split(' ')[0]}" cy="${p(i * 15, 97).split(' ')[1]}" r="1.4" fill="#fff"/>`).join('')}</svg>`;
   }
+  /** What the wheel picks from: titles that are on neither of your lists, or everything on your kijklijst. */
+  function wheelPool() {
+    if (state.source === 'list') return Object.values(state.list).filter((t) => state.type === 'all' || t.type === state.type);
+    const listed = on('list');
+    return pool(state.type).filter((t) => !listed(t));
+  }
+  const waiting = () => live.busy && state.source !== 'list'; // the kijklijst doesn't need the live offer
+  function newOffer() { if (state.source !== 'list') resetWheel(); }
   function resetWheel() {
     if (wheel.spinning) wheel.spinning.cancel();
-    Object.assign(wheel, { on: draw(pool(state.type), SLICES), at: 0, spinning: null, winner: null });
+    Object.assign(wheel, { on: draw(wheelPool(), SLICES), at: 0, spinning: null, winner: null });
     $('disc').style.transform = '';
     document.querySelectorAll('.confetti').forEach((x) => x.remove());
   }
@@ -185,14 +193,14 @@
     $('disc').style.transform = `rotate(${deg}deg)`;
     if (passed) tick();
   }
-  /** After a change to Gezien: other titles on the wheel where needed, but a result stays until the next turn. */
+  /** After a change to your lists: other titles on the wheel where needed, but a result stays until the next turn. */
   function refill() {
-    const seen = on('seen');
-    if (!wheel.winner && !wheel.spinning && (wheel.on.length < SLICES || wheel.on.some(seen))) resetWheel();
+    const can = new Set(wheelPool().map((t) => t.id));
+    if (!wheel.winner && !wheel.spinning && (wheel.on.length < Math.min(SLICES, can.size) || wheel.on.some((t) => !can.has(t.id)))) resetWheel();
   }
-  const mayTurn = () => pool(state.type).length > 1 && !wheel.spinning && !live.busy;
+  const mayTurn = () => wheelPool().length > 1 && !wheel.spinning && !waiting();
   /** Every next turn gets new titles. */
-  function freshTitles() { if (wheel.winner) { wheel.on = draw(pool(state.type), SLICES); wheel.winner = null; } }
+  function freshTitles() { if (wheel.winner) { wheel.on = draw(wheelPool(), SLICES); wheel.winner = null; } }
   /** `speed` in degrees per second is how fast you threw the wheel; without it the button was used. */
   function spin(speed) {
     if (!mayTurn()) return;
@@ -296,7 +304,7 @@
   const segment = (action, options, current, label) => `<div class="segment${options.length === 2 ? ' two' : ''}" role="group" aria-label="${label}">${options.map(([id, l]) => `<button data-action="${action}" data-id="${id}" aria-pressed="${id === current}" class="${id === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const servicesText = (t) => t.services.map((s) => nameOf(SERVICES, s)).join(', ');
   const kindText = (t) => [t.type === 'film' ? 'Film' : 'Serie', t.year].filter(Boolean).join(' · ');
-  const blank = (title, text, button) => `<div class="blank">${figure('empty')}<h2>${title}</h2><p>${text}</p>${button ? `<button class="primary-button" data-action="tab" data-id="settings">${button}</button>` : ''}</div>`;
+  const blank = (title, text, button, to = 'settings') => `<div class="blank">${figure('empty')}<h2>${title}</h2><p>${text}</p>${button ? `<button class="primary-button" data-action="tab" data-id="${to}">${button}</button>` : ''}</div>`;
   const noServices = () => blank('Welke diensten heb je?', 'Kies je streamingdiensten en genres, dan weet kiesje waar het uit kan kiezen.', 'Kies je diensten');
   const nothing = () => blank('Niets gevonden', 'Er past niets bij deze diensten en genres. Kies er een paar bij.', 'Pas je keuzes aan');
   const note = () => (live.failed ? `<p class="section-footer warn">${live.failed}</p>` : '');
@@ -319,21 +327,22 @@
   }
 
   function renderPick() {
-    const n = pool(state.type).length, ready = state.services.length && n;
+    const mine = state.source === 'list', n = wheelPool().length, ready = (mine || state.services.length) && n, busy = waiting();
+    setHTML('source', segment('source', [['new', 'Nieuwe tips'], ['list', 'Mijn kijklijst']], state.source, 'Waaruit kiest het rad?'));
     setHTML('type', segment('type', [['all', 'Alles'], ['film', 'Films'], ['serie', 'Series']], state.type, 'Wat wil je zien?'));
-    $('type').hidden = !state.services.length;
+    $('type').hidden = !mine && !state.services.length;
     $('wheel-card').hidden = $('spin').hidden = !ready;
-    setHTML('pick-blank', !state.services.length ? noServices() : !n ? nothing() : '');
+    setHTML('pick-blank', n && ready ? '' : mine ? blank(Object.keys(state.list).length ? `Geen ${state.type === 'film' ? 'films' : 'series'} op je kijklijst` : 'Je kijklijst is nog leeg', 'Zet bij Ontdekken titels op je kijklijst, dan kan het rad daaruit kiezen.', 'Naar Ontdekken', 'discover') : !state.services.length ? noServices() : nothing());
     if (!ready) return;
     const w = wheel.winner, spinning = !!wheel.spinning;
-    $('wheel-card').dataset.mood = live.busy || spinning ? 'spin' : w ? 'good' : 'calm';
+    $('wheel-card').dataset.mood = busy || spinning ? 'spin' : w ? 'good' : 'calm';
     setHTML('disc', wheelSVG());
     document.querySelectorAll('.slice').forEach((s) => { const won = wheel.on[s.dataset.i] === w; s.classList.toggle('off', !!w && !won); s.classList.toggle('win', !!w && won); });
-    setHTML('hub-in', figure(live.busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
+    setHTML('hub-in', figure(busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
     setHTML('result', w ? `<button class="won" data-action="title" data-id="${esc(w.id)}"><span><small>${esc(kindText(w))} · ${esc(servicesText(w))}</small><b>${esc(w.name)}</b></span>${ICON.chevron}</button>${marks(w, 'wide', on('list'), on('seen'))}`
-      : `<div class="ask"><b>${live.busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed ? esc(live.failed) : live.busy ? 'Een paar tellen' : n === 1 ? 'Er is nog maar één titel over. Kies er genres of diensten bij.' : `Uit ${n} titels. Geef het rad een zwieper.`}</small></div>`);
+      : `<div class="ask"><b>${busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed && !mine ? esc(live.failed) : busy ? 'Een paar tellen' : n === 1 ? (mine ? 'Er staat maar één titel. Zet er nog een bij om te draaien.' : 'Er is nog maar één titel over. Kies er genres of diensten bij.') : mine ? `Uit ${n} titels op je kijklijst` : `Uit ${n} nieuwe titels. Geef het rad een zwieper.`}</small></div>`);
     setHTML('spin-in', `${ICON.turn}<span>${spinning ? 'Even kiezen' : w ? 'Draai nog een keer' : 'Draai het rad'}</span>`);
-    for (const id of ['spin', 'hub']) if (spinning || live.busy || n < 2) $(id).setAttribute('aria-disabled', 'true'); else $(id).removeAttribute('aria-disabled');
+    for (const id of ['spin', 'hub']) if (spinning || busy || n < 2) $(id).setAttribute('aria-disabled', 'true'); else $(id).removeAttribute('aria-disabled');
   }
 
   const tile = (t, genre, big) => `<span class="tile g-${genre}${big ? ' big' : ''}"><b>${esc(t.name)}</b><small>${esc(servicesText(t))}</small>${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span>`;
@@ -392,7 +401,7 @@
   function build() {
     $('app').innerHTML = `${FIGURE_DEFS}<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
       <main id="scroller" class="scroller"><div class="page"><header class="top">${WORDMARK}<span id="count"></span></header>
-        <div data-tab="pick" id="tab-pick"><div id="type"></div><div id="pick-blank"></div>
+        <div data-tab="pick" id="tab-pick"><div id="source"></div><div id="type"></div><div id="pick-blank"></div>
           <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin" aria-label="Draai het rad"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
           <button class="primary-button wide spin" id="spin" data-action="spin"><span class="in" id="spin-in"></span>${TAP}</button><div class="sr" id="say" role="status"></div></div>
         <div data-tab="discover" id="tab-discover" hidden></div><div data-tab="list" id="tab-list" hidden></div><div data-tab="seen" id="tab-seen" hidden></div><div data-tab="settings" id="tab-settings" hidden></div></div></main>
@@ -511,6 +520,7 @@
     spin: () => spin(), close: closeSheet, tab: (el) => showTab(el.dataset.id),
     undo() { if (undo) undo(); undo = null; $('toast').classList.remove('open'); render(); },
     title: (el) => openSheet(el.dataset.id, el.dataset.genre),
+    source(el) { state.source = el.dataset.id; save('source'); resetWheel(); render(); },
     type(el) { state.type = el.dataset.id; save('type'); resetWheel(); render(); },
     shelf(el) { state.shelf = el.dataset.id; save('shelf'); render(); document.querySelectorAll('.cards').forEach((c) => { c.scrollLeft = 0; }); },
     other() { mix = {}; render(); document.querySelectorAll('.cards').forEach((c) => { c.scrollLeft = 0; }); },

@@ -75,8 +75,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 .page.fit [data-tab="pick"] { flex: 1; display: flex; flex-direction: column; }
 [data-tab="pick"], [data-tab="discover"] { padding-top: 12px; }
+#type { margin-top: 8px; }
 .wheel-card { position: relative; flex: 1; min-height: 380px; margin-top: 12px; overflow: hidden; display: flex; flex-direction: column; padding: 14px 0 12px; border-radius: 30px; background: var(--card); box-shadow: var(--shadow); }
-.space { flex: 1; min-height: 0; display: grid; place-items: center; }
+.space { flex: 1; min-height: 0; contain: size; /* the wheel fits the room, not the other way round */ display: grid; place-items: center; }
 .wheel { --size: 280px; position: relative; width: var(--size); height: var(--size); }
 .disc { width: 100%; height: 100%; border-radius: 50%; will-change: transform; filter: drop-shadow(0 8px 12px rgba(15, 35, 80, .26)); }
 .disc { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } .disc:active { cursor: grabbing; }
@@ -220,7 +221,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Small phones ---------- */
 
-.small .wheel-card { min-height: 300px; margin-top: 10px; padding: 10px 0; }
+.small .segment button { min-height: 36px; } .small #type { margin-top: 6px; } .small [data-tab="pick"] { padding-top: 8px; }
+.small .arrow { right: -20px; }
+.small .wheel-card { min-height: 318px; margin-top: 10px; padding: 10px 0; }
 .small .result { margin-top: 8px; min-height: 112px; } .small .marks.wide { margin-top: 6px; }
 .small .won b { font-size: 18px; } .small .won { padding-block: 8px; }
 .small .spin { min-height: 54px; margin-top: 11px; margin-bottom: 11px; }

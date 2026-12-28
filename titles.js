@@ -7,14 +7,15 @@ const SERVICES = [
   ['netflix', 'Netflix', 8], ['prime', 'Prime Video', 119], ['disney', 'Disney+', 337], ['hbo', 'HBO Max', 1899], ['videoland', 'Videoland', 72],
   ['apple', 'Apple TV', 350], ['sky', 'SkyShowtime', 1773], ['npo', 'NPO Start', 360], ['viaplay', 'Viaplay', 76],
 ];
-/* id, name, TMDB genres for films, TMDB genres for series */
+/* id, name, TMDB genres for films, TMDB genres for series, English name */
 const GENRES = [
-  ['actie', 'Actie en avontuur', [28, 12], [10759]], ['komedie', 'Komedie', [35], [35]], ['drama', 'Drama', [18], [18]],
-  ['misdaad', 'Misdaad en thriller', [80, 53, 9648], [80, 9648]], ['scifi', 'Sciencefiction en fantasy', [878, 14], [10765]],
-  ['horror', 'Horror', [27], []], ['romantiek', 'Romantiek', [10749], []], ['docu', 'Documentaire', [99], [99]],
-  ['animatie', 'Animatie', [16], [16]], ['familie', 'Familie', [10751], [10751, 10762]],
+  ['actie', 'Actie en avontuur', [28, 12], [10759], 'Action and adventure'], ['komedie', 'Komedie', [35], [35], 'Comedy'], ['drama', 'Drama', [18], [18], 'Drama'],
+  ['misdaad', 'Misdaad en thriller', [80, 53, 9648], [80, 9648], 'Crime and thriller'], ['scifi', 'Sciencefiction en fantasy', [878, 14], [10765], 'Sci-fi and fantasy'],
+  ['horror', 'Horror', [27], [], 'Horror'], ['romantiek', 'Romantiek', [10749], [], 'Romance'], ['docu', 'Documentaire', [99], [99], 'Documentary'],
+  ['animatie', 'Animatie', [16], [16], 'Animation'], ['familie', 'Familie', [10751], [10751, 10762], 'Family'],
 ];
-/* service: [film or serie, title, year (0 = not shown), genres, what it is about] */
+/* The English texts are in english.js.
+   service: [film or serie, title, year (0 = not shown), genres, what it is about] */
 const STARTERS = {
   netflix: [
     ['film', 'The Irishman', 2019, 'misdaad drama', 'Een huurmoordenaar kijkt terug op zijn jaren bij de maffia.'],

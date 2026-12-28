@@ -55,6 +55,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #count { padding-right: 17px; }
 .page-head { display: flex; gap: 12px; align-items: center; margin: 14px 2px; min-height: 38px; }
 .page-head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+.lang { flex: none; width: 112px; margin-left: auto; }
 .round-button { width: 42px; height: 42px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--card); box-shadow: var(--shadow); color: var(--accent); }
 .round-button svg { width: 21px; height: 21px; }
 

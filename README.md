@@ -9,6 +9,7 @@ Je keuzes staan alleen op je eigen toestel.
 - `style.css`: het uiterlijk, licht en donker
 - `figures.js`: het bakje popcorn
 - `titles.js`: de diensten, de genres en de vaste selectie titels
+- `english.js`: de Engelse beschrijvingen bij die titels
 - `app.js`: het rad, Ontdekken, je kijklijst, wat je gezien hebt en de instellingen
 - `sw.js`: laat de app zonder internet werken; verhoog `CACHE` bij een nieuwe versie
 - `manifest.webmanifest`, `icons/`, `fonts/`: voor het beginscherm

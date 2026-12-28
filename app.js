@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.6';
+  const VERSION = '1.7';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -12,8 +12,10 @@
     get(key, fallback) { try { const v = JSON.parse(localStorage.getItem('kiesje.' + key)); return v == null ? fallback : v; } catch (e) { return fallback; } },
     set(key, value) { try { localStorage.setItem('kiesje.' + key, JSON.stringify(value)); kept = true; } catch (e) { if (key !== 'live') kept = false; } },
   };
+  /** The text in the language of Instellingen: Dutch first, then English. */
+  const tr = (nl, en) => (state.lang === 'en' ? en : nl);
   const known = (list, v) => (Array.isArray(v) ? list.map((x) => x[0]).filter((id) => v.includes(id)) : []);
-  const state = { theme: 'auto', services: [], genres: [], type: 'all', source: 'new', shelf: 'film', list: {}, seen: {}, key: '' };
+  const state = { lang: 'nl', theme: 'auto', services: [], genres: [], type: 'all', source: 'new', shelf: 'film', list: {}, seen: {}, key: '' };
   /* The kijklijst and Gezien keep the whole title, because the offer of tomorrow may no longer have it.
      Up to version 1.3 only the name was kept. */
   function shelfOf(saved) {
@@ -22,13 +24,13 @@
     return Object.fromEntries(Object.entries(saved).flatMap(([id, v]) => {
       const x = typeof v === 'string' ? { ...starters.find((t) => t.id === id), name: v } : v;
       if (!x || !text(x.name)) return [];
-      return [[id, { id, type: id.startsWith('serie:') ? 'serie' : 'film', name: x.name, year: text(x.year), genres: known(GENRES, x.genres), services: known(SERVICES, x.services), about: text(x.about), poster: /^\/[\w.-]+$/.test(text(x.poster)) ? x.poster : '', at: Number(x.at) || 0 }]];
+      return [[id, { id, type: id.startsWith('serie:') ? 'serie' : 'film', name: x.name, year: text(x.year), genres: known(GENRES, x.genres), services: known(SERVICES, x.services), about: text(x.about), poster: /^\/[\w.-]+$/.test(text(x.poster)) ? x.poster : '', lang: x.lang === 'en' ? 'en' : 'nl', at: Number(x.at) || 0 }]];
     }));
   }
   function load(from) {
     const type = from('type'), key = from('key');
     Object.assign(state, {
-      theme: ['light', 'dark'].includes(from('theme')) ? from('theme') : 'auto',
+      lang: from('lang') === 'en' ? 'en' : 'nl', theme: ['light', 'dark'].includes(from('theme')) ? from('theme') : 'auto',
       services: known(SERVICES, from('services')), genres: known(GENRES, from('genres')),
       type: ['film', 'serie'].includes(type) ? type : 'all', source: from('source') === 'list' ? 'list' : 'new', shelf: from('shelf') === 'serie' ? 'serie' : 'film',
       list: shelfOf(from('list')), seen: shelfOf(from('seen')),
@@ -40,6 +42,10 @@
   // ---------------------------------------------------------------- the titles
   /* A title: { id, type, name, year, genres, services, about, poster } */
   const nameOf = (list, id) => list.find((x) => x[0] === id)[1];
+  const genreOf = (id) => { const g = GENRES.find((x) => x[0] === id); return tr(g[1], g[4]); };
+  /* The fixed selection is written in Dutch, with its English texts in english.js. TMDB answers in your language itself. */
+  const nameIn = (t) => (state.lang === 'en' && ENGLISH_NAMES[t.name]) || t.name;
+  const aboutIn = (t) => (state.lang === 'en' && t.id === `${t.type}:${t.name}`.toLowerCase() && ENGLISH[t.name]) || t.about;
   const starters = Object.entries(STARTERS).flatMap(([service, rows]) => rows.map(([type, name, year, genres, about]) => ({
     id: `${type}:${name}`.toLowerCase(), type, name, year: year ? String(year) : '', genres: genres.split(' '), services: [service], about, poster: '',
   })));
@@ -65,12 +71,32 @@
 
   /* The offer of today, from TMDB (which gets it from JustWatch). Only with your own key. */
   const today = () => new Date().toDateString();
-  const signature = () => JSON.stringify([state.services, state.genres, state.key, today()]);
+  const signature = () => JSON.stringify([state.services, state.genres, state.key, today(), state.lang]);
   async function ask(path, params, signal) {
     const token = state.key.length > 60, q = new URLSearchParams({ ...params, ...(!token && { api_key: state.key }) });
     const res = await fetch(`${API}${path}?${q}`, { signal, headers: token ? { Authorization: `Bearer ${state.key}` } : {} });
     if (!res.ok) throw Object.assign(new Error('TMDB'), { status: res.status });
     return res.json();
+  }
+  const failText = () => (live.failed === 'key' ? tr('De sleutel klopt niet. Kijk hem na bij TMDB.', 'That key isn’t right. Check it at TMDB.')
+    : tr('Het live aanbod ophalen lukt nu niet. Je ziet de vaste selectie.', 'Can’t get the live titles right now. You see the fixed selection.'));
+  /** Titles from TMDB on your lists were saved in the language of that moment; this gets them in the one you use now. */
+  async function translateLists() {
+    const lang = state.lang, old = ['list', 'seen'].flatMap((k) => Object.values(state[k])).filter((t) => t.lang !== lang && /^(film|serie):\d+$/.test(t.id));
+    if (DEMO || !state.key || !old.length) return;
+    for (let i = 0; i < old.length; i += 10) {
+      const got = await Promise.all(old.slice(i, i + 10).map((t) => ask(`${t.type === 'film' ? 'movie' : 'tv'}/${t.id.split(':')[1]}`, { language: tr('nl-NL', 'en-US') }).then((j) => [t.id, j]).catch(() => null)));
+      if (lang !== state.lang) return;
+      for (const [id, j] of got.filter(Boolean)) {
+        for (const k of ['list', 'seen']) {
+          const t = state[k][id];
+          if (t) state[k] = { ...state[k], [id]: { ...t, name: String(j.title || j.name || t.name), about: String(j.overview || '').slice(0, 320), poster: /^\/[\w.-]+$/.test(j.poster_path || '') ? j.poster_path : t.poster, lang } };
+        }
+      }
+      save('list', 'seen');
+      if (state.source === 'list' && !wheel.spinning && !wheel.winner) resetWheel();
+      if (!wheel.spinning) render();
+    }
   }
   async function loadLive() {
     if (DEMO) return;
@@ -79,7 +105,7 @@
       if (live.titles || live.busy || live.failed) { Object.assign(live, { titles: null, sig: '', busy: false, failed: '' }); newOffer(); render(); }
       return;
     }
-    const sig = signature();
+    const sig = signature(), lang = state.lang;
     if (sig === live.sig) return;
     const saved = LS.get('live', null), run = ++live.run;
     if (saved && saved.sig === sig && Array.isArray(saved.titles)) { Object.assign(live, { titles: saved.titles, sig, busy: false, failed: '' }); newOffer(); render(); return; }
@@ -97,9 +123,9 @@
           const at = found.find((p) => p.provider_id === number) || found.find((p) => p.provider_name.toLowerCase() === label.toLowerCase());
           if (!at) continue;
           for (const page of [1, 2, 3]) {
-            jobs.push(ask(`discover/${path}`, { language: 'nl-NL', watch_region: 'NL', with_watch_providers: at.provider_id, with_watch_monetization_types: 'flatrate|free|ads', sort_by: 'popularity.desc', 'vote_count.gte': service === 'npo' || service === 'videoland' ? 3 : 80, include_adult: false, page, ...(wanted.length && { with_genres: wanted.join('|') }) }, stop.signal)
+            jobs.push(ask(`discover/${path}`, { language: tr('nl-NL', 'en-US'), watch_region: 'NL', with_watch_providers: at.provider_id, with_watch_monetization_types: 'flatrate|free|ads', sort_by: 'popularity.desc', 'vote_count.gte': service === 'npo' || service === 'videoland' ? 3 : 80, include_adult: false, page, ...(wanted.length && { with_genres: wanted.join('|') }) }, stop.signal)
               .then((j) => (j.results || []).map((r) => ({
-                id: `${type}:${r.id}`, type, name: String(r[name] || ''), year: String(r[date] || '').slice(0, 4), services: [service],
+                id: `${type}:${r.id}`, type, name: String(r[name] || ''), year: String(r[date] || '').slice(0, 4), services: [service], lang,
                 genres: GENRES.filter((g) => g[col].some((n) => (r.genre_ids || []).includes(n))).map((g) => g[0]), about: String(r.overview || '').slice(0, 320), poster: /^\/[\w.-]+$/.test(r.poster_path || '') ? r.poster_path : '',
               }))));
           }
@@ -118,7 +144,7 @@
     } catch (e) {
       if (run !== live.run) return;
       stop.abort();
-      Object.assign(live, { titles: null, busy: false, failed: e.status === 401 ? 'De sleutel klopt niet. Kijk hem na bij TMDB.' : 'Het live aanbod ophalen lukt nu niet. Je ziet de vaste selectie.' });
+      Object.assign(live, { titles: null, busy: false, failed: e.status === 401 ? 'key' : 'network' });
       if (e.status !== 401) setTimeout(() => { if (run === live.run) live.sig = ''; }, 30000); // may try again after a while
     } finally { clearTimeout(timer); }
     newOffer(); render();
@@ -156,7 +182,7 @@
   function wheelSVG() {
     const n = wheel.on.length, size = 360 / n, p = (deg, r) => `${(Math.cos(deg * Math.PI / 180) * r).toFixed(2)} ${(Math.sin(deg * Math.PI / 180) * r).toFixed(2)}`;
     return `<svg viewBox="-100 -100 200 200" aria-hidden="true"><circle r="99" fill="var(--rim)"/><circle r="95" fill="#070B14"/>${wheel.on.map((t, i) => {
-      const [bg, ink] = COLORS[n % 4 === 1 && i === n - 1 && n > 1 ? 1 : i % 4], lines = wrap(t.name, 13), a = i * size, long = Math.max(...lines.map((l) => l.length)), fs = long > 11 ? 7.3 : long > 9 ? 8.4 : 9.8;
+      const [bg, ink] = COLORS[n % 4 === 1 && i === n - 1 && n > 1 ? 1 : i % 4], lines = wrap(nameIn(t), 13), a = i * size, long = Math.max(...lines.map((l) => l.length)), fs = long > 11 ? 7.3 : long > 9 ? 8.4 : 9.8;
       const shape = n === 1 ? `<circle r="95" fill="${bg}"/>` : `<path d="M0 0L${p(a - size / 2, 95)}A95 95 0 0 1 ${p(a + size / 2, 95)}Z" fill="${bg}"/>`;
       return `<g class="slice" data-i="${i}">${shape}<text transform="rotate(${a})" text-anchor="end" fill="${ink}" font-size="${fs}">${lines.map((l, k) => `<tspan x="84" y="${((k - (lines.length - 1) / 2) * fs * 1.08 + fs * 0.35).toFixed(2)}">${esc(l)}</tspan>`).join('')}</text></g>`;
     }).join('')}${[...Array(24)].map((_, i) => `<circle cx="${p(i * 15, 97).split(' ')[0]}" cy="${p(i * 15, 97).split(' ')[1]}" r="1.4" fill="#fff"/>`).join('')}</svg>`;
@@ -218,7 +244,7 @@
       $('disc').style.transform = `rotate(${wheel.at}deg)`;
       render();
       $('say').textContent = '';
-      setTimeout(() => { if (wheel.winner === won) $('say').textContent = `Dit wordt het: ${won.name}`; }, 60);
+      setTimeout(() => { if (wheel.winner === won) $('say').textContent = `${tr('Dit wordt het', 'You’re watching')}: ${nameIn(won)}`; }, 60);
       if (!calm.matches) { confetti(); ticked = 0; tick(18); }
     };
     if (calm.matches) { land(); return; }
@@ -293,102 +319,107 @@
   /** The logo: kiesje in Inter Black, with a little bucket of popcorn as the dot on the j. */
   const WORDMARK = `<svg class="wordmark" viewBox="0 -880 3000 1100" role="img" aria-label="kiesje"><path fill="currentColor" d="M49.8 0H246.1V-155.3L275.4 -192.4L386.7 0H610.4L419.9 -306.6L605.5 -545.9H384.8L252.9 -362.3H246.1V-727.5H49.8ZM656.2 0H852.5V-545.9H656.2ZM753.9 -601.6C807.1 -601.6 850.6 -641.6 850.6 -691.4C850.6 -741.2 807.1 -781.2 753.9 -781.2C700.7 -781.2 657.2 -741.2 657.2 -691.4C657.2 -641.6 700.7 -601.6 753.9 -601.6ZM1213.9 9.8C1353 9.8 1444.8 -51.8 1472.7 -149.9L1299.8 -175.3C1288.1 -145 1257.8 -127.9 1217.8 -127.9C1163.6 -127.9 1127.4 -160.2 1125 -227.5H1480.5V-272.5C1480.5 -446.3 1374 -552.7 1209 -552.7C1040 -552.7 932.6 -440.4 932.6 -271.5C932.6 -94.7 1038.6 9.8 1213.9 9.8ZM1126.5 -335C1132.3 -386.7 1161.1 -415 1210.9 -415C1260.7 -415 1289.6 -386.7 1295.4 -335ZM1802.2 9.8C1958 9.8 2071.3 -63.5 2071.3 -180.7C2071.3 -261.2 2016.6 -308.6 1905.3 -328.1L1793.9 -347.7C1752.9 -355 1742.2 -370.6 1742.2 -386.7C1742.2 -409.2 1769 -421.9 1802.7 -421.9C1840.8 -421.9 1872.1 -405.8 1880.9 -370.1L2053.7 -395C2036.6 -494.1 1943.4 -552.7 1798.8 -552.7C1642.6 -552.7 1546.9 -488.8 1546.9 -375C1546.9 -289.1 1602.1 -234.9 1712.9 -214.8L1809.6 -197.3C1852.5 -189.5 1872.1 -178.2 1872.1 -157.2C1872.1 -134.8 1849.6 -123 1811 -123C1755.4 -123 1728.5 -147 1715.8 -189.9L1534.2 -163.6C1552.7 -56.2 1653.8 9.8 1802.2 9.8ZM2146.5 -545.9V14.6C2146.5 45.9 2132.3 59.6 2085 59.6H2062.5V204.1H2102.5C2246.1 204.1 2342.8 162.1 2342.8 18.6V-545.9ZM2704.1 9.8C2843.3 9.8 2935.1 -51.8 2962.9 -149.9L2790 -175.3C2778.3 -145 2748 -127.9 2708 -127.9C2653.8 -127.9 2617.7 -160.2 2615.2 -227.5H2970.7V-272.5C2970.7 -446.3 2864.3 -552.7 2699.2 -552.7C2530.3 -552.7 2422.9 -440.4 2422.9 -271.5C2422.9 -94.7 2528.8 9.8 2704.1 9.8ZM2616.7 -335C2622.6 -386.7 2651.4 -415 2701.2 -415C2751 -415 2779.8 -386.7 2785.6 -335Z"/><g transform="translate(2245 -622)"><g fill="var(--corn)"><circle cx="-76" cy="-158" r="54"/><circle cx="76" cy="-158" r="54"/><circle cy="-192" r="66"/></g><path d="M-128 -142H128L94 0H-94Z" fill="var(--logo)" stroke="var(--logo)" stroke-width="16" stroke-linejoin="round"/></g></svg>`;
   const NAV = [
-    ['pick', 'Draaien', 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 3.500v6M12 14.500v6M3.500 12h6M14.500 12h6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z'],
-    ['discover', 'Ontdekken', 'M5.500 4.500h13A2 2 0 0 1 20.500 6.500v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8.500 20h7M10.500 8.200v4.600l3.800-2.300z'],
-    ['list', 'Kijklijst', 'M7.500 4h9A1.500 1.500 0 0 1 18 5.500V20l-6-4.200L6 20V5.500A1.500 1.500 0 0 1 7.500 4z'],
-    ['seen', 'Gezien', 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM8.300 12.300l2.600 2.600 4.900-5.300'],
-    ['settings', 'Instellingen', 'M4 7.5h8M17 7.5h3M4 16.5h3M12 16.5h8M14.5 5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM9.5 14a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z'],
+    ['pick', ['Draaien', 'Spin'], 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 3.500v6M12 14.500v6M3.500 12h6M14.500 12h6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z'],
+    ['discover', ['Ontdekken', 'Discover'], 'M5.500 4.500h13A2 2 0 0 1 20.500 6.500v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8.500 20h7M10.500 8.200v4.600l3.800-2.300z'],
+    ['list', ['Kijklijst', 'Watchlist'], 'M7.500 4h9A1.500 1.500 0 0 1 18 5.500V20l-6-4.200L6 20V5.500A1.500 1.500 0 0 1 7.500 4z'],
+    ['seen', ['Gezien', 'Watched'], 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM8.300 12.300l2.600 2.600 4.900-5.300'],
+    ['settings', ['Instellingen', 'Settings'], 'M4 7.5h8M17 7.5h3M4 16.5h3M12 16.5h8M14.5 5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM9.5 14a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z'],
   ];
 
+  const tabName = (id) => tr(...NAV.find((n) => n[0] === id)[1]);
+
   // ---------------------------------------------------------------- the tabs
+  const kinds = (all) => [...(all ? [['all', tr('Alles', 'All')]] : []), ['film', tr('Films', 'Movies')], ['serie', tr('Series', 'Shows')]];
+  const manyOf = (type) => (type === 'film' ? tr('films', 'movies') : tr('series', 'shows'));
+  const oneOf = (t) => (t.type === 'film' ? tr('Film', 'Movie') : tr('Serie', 'Show'));
   const segment = (action, options, current, label) => `<div class="segment${options.length === 2 ? ' two' : ''}" role="group" aria-label="${label}">${options.map(([id, l]) => `<button data-action="${action}" data-id="${id}" aria-pressed="${id === current}" class="${id === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const servicesText = (t) => t.services.map((s) => nameOf(SERVICES, s)).join(', ');
-  const kindText = (t) => [t.type === 'film' ? 'Film' : 'Serie', t.year].filter(Boolean).join(' · ');
+  const kindText = (t) => [oneOf(t), t.year].filter(Boolean).join(' · ');
   const blank = (title, text, button, to = 'settings') => `<div class="blank">${figure('empty')}<h2>${title}</h2><p>${text}</p>${button ? `<button class="primary-button" data-action="tab" data-id="${to}">${button}</button>` : ''}</div>`;
-  const noServices = () => blank('Welke diensten heb je?', 'Kies je streamingdiensten en genres, dan weet kiesje waar het uit kan kiezen.', 'Kies je diensten');
-  const nothing = () => blank('Niets gevonden', 'Er past niets bij deze diensten en genres. Kies er een paar bij.', 'Pas je keuzes aan');
-  const note = () => (live.failed ? `<p class="section-footer warn">${live.failed}</p>` : '');
+  const noServices = () => blank(tr('Welke diensten heb je?', 'Which services do you have?'), tr('Kies je streamingdiensten en genres, dan weet kiesje waar het uit kan kiezen.', 'Choose your streaming services and genres, so kiesje knows what to pick from.'), tr('Kies je diensten', 'Choose your services'));
+  const nothing = () => blank(tr('Niets gevonden', 'Nothing found'), tr('Er past niets bij deze diensten en genres. Kies er een paar bij.', 'Nothing matches these services and genres. Add a few more.'), tr('Pas je keuzes aan', 'Change your choices'));
+  const note = () => (live.failed ? `<p class="section-footer warn">${failText()}</p>` : '');
 
   /** The two buttons for a title: on the kijklijst and Gezien. A title is on one of them at most. */
   function marks(t, look, isListed, isSeen) {
-    const one = (kind, label, off, now) => `<button class="mark${now ? ' on' : ''}" data-action="mark" data-kind="${kind}" data-id="${esc(t.id)}" aria-pressed="${now}" aria-label="${esc(`${t.name}: ${now ? off : label}`)}">${ICON[kind]}${look === 'small' ? '' : `<span>${look === 'long' ? (now ? off : label) : NAV.find((n) => n[0] === kind)[1]}</span>`}</button>`;
-    return `<div class="marks ${look}">${one('list', 'Zet op kijklijst', 'Haal van kijklijst', isListed(t))}${one('seen', 'Al gezien', 'Toch niet gezien', isSeen(t))}</div>`;
+    const one = (kind, label, off, now) => `<button class="mark${now ? ' on' : ''}" data-action="mark" data-kind="${kind}" data-id="${esc(t.id)}" aria-pressed="${now}" aria-label="${esc(`${nameIn(t)}: ${now ? off : label}`)}">${ICON[kind]}${look === 'small' ? '' : `<span>${look === 'long' ? (now ? off : label) : tabName(kind)}</span>`}</button>`;
+    return `<div class="marks ${look}">${one('list', tr('Zet op kijklijst', 'Add to watchlist'), tr('Haal van kijklijst', 'Remove from list'), isListed(t))}${one('seen', tr('Al gezien', 'Watched it'), tr('Toch niet gezien', 'Not watched'), isSeen(t))}</div>`;
   }
   /** Puts a title on a list, or takes it off when it is on there already. */
   function mark(kind, id) {
     const t = find(id);
     if (!t) return;
-    const before = { list: state.list, seen: state.seen }, was = on(kind)(t), place = kind === 'list' ? 'je kijklijst' : 'Gezien';
+    const before = { list: state.list, seen: state.seen }, was = on(kind)(t), place = kind === 'list' ? tr('je kijklijst', 'your watchlist') : tabName('seen');
     for (const k of ['list', 'seen']) state[k] = Object.fromEntries(Object.entries(state[k]).filter(([, x]) => !same(x, t)));
-    if (!was) state[kind][t.id] = { id: t.id, type: t.type, name: t.name, year: t.year, genres: t.genres, services: t.services, about: t.about, poster: t.poster, at: Date.now() };
+    if (!was) state[kind][t.id] = { id: t.id, type: t.type, name: t.name, year: t.year, genres: t.genres, services: t.services, about: t.about, poster: t.poster, lang: t.lang || 'nl', at: Date.now() };
     save('list', 'seen'); closeSheet(); refill(); render();
-    if (!kept) { toast(lostText); return; }
-    toast(`${t.name} ${was ? `is van ${place} af` : `staat ${kind === 'list' ? 'op' : 'bij'} ${place}`}.`, () => { Object.assign(state, before); save('list', 'seen'); refill(); });
+    if (!kept) { toast(lostText()); return; }
+    toast(`${nameIn(t)} ${was ? tr(`is van ${place} af`, `is off ${place}`) : tr(`staat ${kind === 'list' ? 'op' : 'bij'} ${place}`, `is ${kind === 'list' ? 'on' : 'in'} ${place}`)}.`, () => { Object.assign(state, before); save('list', 'seen'); refill(); });
   }
 
   function renderPick() {
     const mine = state.source === 'list', n = wheelPool().length, ready = (mine || state.services.length) && n, busy = waiting();
-    setHTML('source', segment('source', [['new', 'Nieuwe tips'], ['list', 'Mijn kijklijst']], state.source, 'Waaruit kiest het rad?'));
-    setHTML('type', segment('type', [['all', 'Alles'], ['film', 'Films'], ['serie', 'Series']], state.type, 'Wat wil je zien?'));
+    setHTML('source', segment('source', [['new', tr('Nieuwe tips', 'New picks')], ['list', tr('Mijn kijklijst', 'My watchlist')]], state.source, tr('Waaruit kiest het rad?', 'What does the wheel pick from?')));
+    setHTML('type', segment('type', kinds(true), state.type, tr('Wat wil je zien?', 'What do you want to see?')));
     $('type').hidden = !mine && !state.services.length;
     $('wheel-card').hidden = $('spin').hidden = !ready;
-    setHTML('pick-blank', n && ready ? '' : mine ? blank(Object.keys(state.list).length ? `Geen ${state.type === 'film' ? 'films' : 'series'} op je kijklijst` : 'Je kijklijst is nog leeg', 'Zet bij Ontdekken titels op je kijklijst, dan kan het rad daaruit kiezen.', 'Naar Ontdekken', 'discover') : !state.services.length ? noServices() : nothing());
+    setHTML('pick-blank', n && ready ? '' : mine ? blank(Object.keys(state.list).length ? tr(`Geen ${manyOf(state.type)} op je kijklijst`, `No ${manyOf(state.type)} on your watchlist`) : tr('Je kijklijst is nog leeg', 'Your watchlist is empty'), tr('Zet bij Ontdekken titels op je kijklijst, dan kan het rad daaruit kiezen.', 'Add titles to your watchlist in Discover, and the wheel can pick from them.'), tr('Naar Ontdekken', 'Go to Discover'), 'discover') : !state.services.length ? noServices() : nothing());
     if (!ready) return;
     const w = wheel.winner, spinning = !!wheel.spinning;
     $('wheel-card').dataset.mood = busy || spinning ? 'spin' : w ? 'good' : 'calm';
     setHTML('disc', wheelSVG());
     document.querySelectorAll('.slice').forEach((s) => { const won = wheel.on[s.dataset.i] === w; s.classList.toggle('off', !!w && !won); s.classList.toggle('win', !!w && won); });
     setHTML('hub-in', figure(busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
-    setHTML('result', w ? `<button class="won" data-action="title" data-id="${esc(w.id)}"><span><small>${esc(kindText(w))} · ${esc(servicesText(w))}</small><b>${esc(w.name)}</b></span>${ICON.chevron}</button>${marks(w, 'wide', on('list'), on('seen'))}`
-      : `<div class="ask"><b>${busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed && !mine ? esc(live.failed) : busy ? 'Een paar tellen' : n === 1 ? (mine ? 'Er staat maar één titel. Zet er nog een bij om te draaien.' : 'Er is nog maar één titel over. Kies er genres of diensten bij.') : mine ? `Uit ${n} titels op je kijklijst` : `Uit ${n} nieuwe titels. Geef het rad een zwieper.`}</small></div>`);
-    setHTML('spin-in', `${ICON.turn}<span>${spinning ? 'Even kiezen' : w ? 'Draai nog een keer' : 'Draai het rad'}</span>`);
+    setHTML('result', w ? `<button class="won" data-action="title" data-id="${esc(w.id)}"><span><small>${esc(kindText(w))} · ${esc(servicesText(w))}</small><b>${esc(nameIn(w))}</b></span>${ICON.chevron}</button>${marks(w, 'wide', on('list'), on('seen'))}`
+      : `<div class="ask"><b>${busy ? tr('Aanbod ophalen', 'Getting titles') : spinning ? tr('Even kiezen', 'Choosing') : tr('Wat gaan we kijken?', 'What are we watching?')}</b><small>${live.failed && !mine ? esc(failText()) : busy ? tr('Een paar tellen', 'Just a moment') : n === 1 ? (mine ? tr('Er staat maar één titel. Zet er nog een bij om te draaien.', 'There’s only one title. Add another to spin.') : tr('Er is nog maar één titel over. Kies er genres of diensten bij.', 'Only one title left. Add genres or services.')) : mine ? tr(`Uit ${n} titels op je kijklijst`, `From ${n} titles on your watchlist`) : tr(`Uit ${n} nieuwe titels. Geef het rad een zwieper.`, `From ${n} new titles. Give the wheel a spin.`)}</small></div>`);
+    setHTML('spin-in', `${ICON.turn}<span>${spinning ? tr('Even kiezen', 'Choosing') : w ? tr('Draai nog een keer', 'Spin again') : tr('Draai het rad', 'Spin the wheel')}</span>`);
     for (const id of ['spin', 'hub']) if (spinning || busy || n < 2) $(id).setAttribute('aria-disabled', 'true'); else $(id).removeAttribute('aria-disabled');
   }
 
-  const tile = (t, genre, big) => `<span class="tile g-${genre}${big ? ' big' : ''}"><b>${esc(t.name)}</b><small>${esc(servicesText(t))}</small>${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span>`;
+  const tile = (t, genre, big) => `<span class="tile g-${genre}${big ? ' big' : ''}"><b>${esc(nameIn(t))}</b><small>${esc(servicesText(t))}</small>${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span>`;
   let mix = {}; // the order of the titles on the shelves, until you ask for others
   function renderDiscover() {
     const isListed = on('list'), isSeen = on('seen');
-    const all = pool(state.shelf), shelves = GENRES.filter((g) => !state.genres.length || state.genres.includes(g[0])).map(([id, name]) => {
+    const all = pool(state.shelf), shelves = GENRES.filter((g) => !state.genres.length || state.genres.includes(g[0])).map(([id]) => {
       const items = all.filter((t) => t.genres.includes(id));
       for (const t of items) mix[t.id] ??= Math.random();
-      return { id, name, items: items.sort((a, b) => mix[a.id] - mix[b.id]) };
+      return { id, name: genreOf(id), items: items.sort((a, b) => mix[a.id] - mix[b.id]) };
     });
     const full = shelves.filter((s) => s.items.length), none = shelves.filter((s) => !s.items.length).map((s) => s.name.toLowerCase());
-    setHTML('tab-discover', `${segment('shelf', [['film', 'Films'], ['serie', 'Series']], state.shelf, 'Films of series')}
-      ${!state.services.length ? noServices() : live.busy ? blank('Aanbod ophalen', 'Een paar tellen.') : !full.length ? nothing() : `<div class="page-head"><h1>${state.shelf === 'film' ? 'Films' : 'Series'} voor jou</h1><button class="other" data-action="other">${ICON.turn}Andere</button></div>${note()}
-      ${full.map((s) => `<section class="shelf"><h2>${s.name}</h2><div class="cards" id="cards-${s.id}">${s.items.slice(0, 12).map((t) => `<div class="card"><button class="open" data-action="title" data-id="${esc(t.id)}" data-genre="${s.id}" aria-label="${esc(`${t.name}, ${kindText(t)}, ${servicesText(t)}`)}">${tile(t, s.id)}<span class="under">${esc(t.poster ? t.name : t.year || (t.type === 'film' ? 'Film' : 'Serie'))}</span></button>${marks(t, 'small', isListed, isSeen)}</div>`).join('')}</div></section>`).join('')}
-      ${none.length ? `<p class="section-footer">Geen ${state.shelf === 'film' ? 'films' : 'series'} gevonden bij ${none.join(', ')}.</p>` : ''}`}`);
+    setHTML('tab-discover', `${segment('shelf', kinds(), state.shelf, tr('Films of series', 'Movies or shows'))}
+      ${!state.services.length ? noServices() : live.busy ? blank(tr('Aanbod ophalen', 'Getting titles'), tr('Een paar tellen.', 'Just a moment.')) : !full.length ? nothing() : `<div class="page-head"><h1>${state.shelf === 'film' ? tr('Films', 'Movies') : tr('Series', 'Shows')} ${tr('voor jou', 'for you')}</h1><button class="other" data-action="other">${ICON.turn}${tr('Andere', 'Others')}</button></div>${note()}
+      ${full.map((s) => `<section class="shelf"><h2>${s.name}</h2><div class="cards" id="cards-${s.id}">${s.items.slice(0, 12).map((t) => `<div class="card"><button class="open" data-action="title" data-id="${esc(t.id)}" data-genre="${s.id}" aria-label="${esc(`${nameIn(t)}, ${kindText(t)}, ${servicesText(t)}`)}">${tile(t, s.id)}<span class="under">${esc(t.poster ? nameIn(t) : t.year || oneOf(t))}</span></button>${marks(t, 'small', isListed, isSeen)}</div>`).join('')}</div></section>`).join('')}
+      ${none.length ? `<p class="section-footer">${tr('Geen', 'No')} ${manyOf(state.shelf)} ${tr('gevonden bij', 'found for')} ${none.join(', ')}.</p>` : ''}`}`);
   }
 
   let listType = 'all'; // which part of the kijklijst and Gezien you see
   function renderList(kind) {
     const isListed = on('list'), isSeen = on('seen'), all = Object.values(state[kind]).sort((a, b) => b.at - a.at), items = all.filter((t) => listType === 'all' || t.type === listType);
-    const empty = kind === 'list' ? ['Je kijklijst is nog leeg', 'Tik bij het rad of bij Ontdekken op het lintje om een film of serie te bewaren voor later.'] : ['Nog niets gezien', 'Tik bij het rad of bij Ontdekken op het vinkje. Wat je gezien hebt, komt niet meer op het rad.'];
-    setHTML(`tab-${kind}`, `<div class="page-head"><h1>${kind === 'list' ? 'Kijklijst' : 'Gezien'}</h1>${all.length ? `<span class="amount">${items.length} ${items.length === 1 ? 'titel' : 'titels'}</span>` : ''}</div>
-      ${!all.length ? blank(...empty) : `${segment('kind', [['all', 'Alles'], ['film', 'Films'], ['serie', 'Series']], listType, 'Wat wil je zien?')}
-      ${items.length ? `<div class="group list titles">${items.map((t) => `<div class="title-row"><button class="open" data-action="title" data-id="${esc(t.id)}"><span class="thumb g-${t.genres[0] || 'misdaad'}">${ICON[kind]}${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span><span class="what"><b>${esc(t.name)}</b><small>${esc([kindText(t), servicesText(t)].filter(Boolean).join(' · '))}</small></span></button>${marks(t, 'small', isListed, isSeen)}</div>`).join('')}</div>`
-      : `<p class="section-footer">Hier staan nog geen ${listType === 'film' ? 'films' : 'series'}.</p>`}
-      ${kind === 'seen' ? '<button class="primary-button wide quiet" data-action="clear-seen">Maak deze lijst leeg</button>' : ''}`}`);
+    const empty = kind === 'list' ? [tr('Je kijklijst is nog leeg', 'Your watchlist is empty'), tr('Tik bij het rad of bij Ontdekken op het lintje om een film of serie te bewaren voor later.', 'Tap the bookmark at the wheel or in Discover to save a movie or show for later.')] : [tr('Nog niets gezien', 'Nothing watched yet'), tr('Tik bij het rad of bij Ontdekken op het vinkje. Wat je gezien hebt, komt niet meer op het rad.', 'Tap the checkmark at the wheel or in Discover. What you’ve watched won’t come up on the wheel again.')];
+    setHTML(`tab-${kind}`, `<div class="page-head"><h1>${tabName(kind)}</h1>${all.length ? `<span class="amount">${items.length} ${items.length === 1 ? tr('titel', 'title') : tr('titels', 'titles')}</span>` : ''}</div>
+      ${!all.length ? blank(...empty) : `${segment('kind', kinds(true), listType, tr('Wat wil je zien?', 'What do you want to see?'))}
+      ${items.length ? `<div class="group list titles">${items.map((t) => `<div class="title-row"><button class="open" data-action="title" data-id="${esc(t.id)}"><span class="thumb g-${t.genres[0] || 'misdaad'}">${ICON[kind]}${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span><span class="what"><b>${esc(nameIn(t))}</b><small>${esc([kindText(t), servicesText(t)].filter(Boolean).join(' · '))}</small></span></button>${marks(t, 'small', isListed, isSeen)}</div>`).join('')}</div>`
+      : `<p class="section-footer">${tr('Hier staan nog geen', 'There are no')} ${manyOf(listType)}${tr('', ' here yet')}.</p>`}
+      ${kind === 'seen' ? `<button class="primary-button wide quiet" data-action="clear-seen">${tr('Maak deze lijst leeg', 'Empty this list')}</button>` : ''}`}`);
   }
 
-  const lostText = 'Bewaren lukt niet op dit toestel. Je keuzes verdwijnen als je kiesje sluit.';
+  const lostText = () => tr('Bewaren lukt niet op dit toestel. Je keuzes verdwijnen als je kiesje sluit.', 'This device can’t save. Your choices disappear when you close kiesje.');
   function renderSettings() {
     const chips = (action, list, on) => `<div class="chips">${list.map(([id, name]) => `<button data-action="${action}" data-id="${id}" aria-pressed="${on.includes(id)}" class="${on.includes(id) ? 'on' : ''}">${on.includes(id) ? ICON.check : ''}${name}</button>`).join('')}</div>`;
-    const counts = state.services.length ? `${pool('film').length} films en ${pool('serie').length} series` : '';
+    const counts = state.services.length ? `${pool('film').length} ${manyOf('film')} ${tr('en', 'and')} ${pool('serie').length} ${manyOf('serie')}` : '';
     const thin = !live.titles && state.services.filter((s) => STARTERS[s].length < 10).map((s) => nameOf(SERVICES, s));
-    setHTML('tab-settings', `<div class="page-head"><h1>Instellingen</h1></div>
-      ${kept ? '' : `<p class="section-footer warn first">${lostText}</p>`}
-      <div class="section-title first">Mijn streamingdiensten</div>${chips('service', SERVICES, state.services)}
-      ${thin && thin.length ? `<p class="section-footer">Voor ${thin.join(', ').replace(/, ([^,]*)$/, ' en $1')} staan er nog weinig titels in. Het live aanbod hieronder lost dat op.</p>` : ''}
-      <div class="section-title">Genres die ik leuk vind</div>${chips('genre', GENRES, state.genres)}
-      <p class="section-footer">${state.genres.length ? '' : 'Niets gekozen, dus alle genres doen mee. '}${counts ? `Nu ${counts} om uit te kiezen.` : ''}</p>
-      <div class="section-title">Live aanbod</div>
-      ${DEMO ? '<div class="group"><div class="row">In dit voorbeeld kiest kiesje uit een vaste selectie. Het live aanbod werkt pas als de app op internet staat.</div></div>'
-    : state.key ? `<div class="group list"><div class="row"><span>${live.busy ? 'Aanbod ophalen' : live.titles ? 'Staat aan' : 'Nu even niet'}</span><span class="row-value">${live.titles ? `${live.titles.length} titels` : ''}</span></div><button class="row danger" data-action="forget-key"><span>Verwijder de sleutel</span></button></div>${note()}`
-      : '<div class="group"><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Sleutel van TMDB" placeholder="Plak hier je TMDB-sleutel"></div><button class="primary-button wide" data-action="save-key">Zet het live aanbod aan</button><p class="section-footer">Nu kiest kiesje uit een vaste selectie. Met een gratis sleutel van <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a> ziet het wat er vandaag in Nederland op jouw diensten staat. De sleutel blijft op dit toestel.</p>'}
-      <div class="section-title">Weergave</div>${segment('theme', [['auto', 'Automatisch'], ['light', 'Licht'], ['dark', 'Donker']], state.theme, 'Weergave')}
-      <div class="section-title">Over</div><p class="section-footer first">kiesje ${VERSION}. Het aanbod van streamingdiensten verandert. Tik bij een titel op Waar te kijken om het na te gaan.${DEMO ? '' : ' This product uses the TMDB API but is not endorsed or certified by TMDB. Gegevens over waar je kunt kijken komen van JustWatch.'}</p>`);
+    setHTML('tab-settings', `<div class="page-head"><h1>${tabName('settings')}</h1><div class="segment two lang" role="group" aria-label="Taal / Language">${[['nl', 'NL', 'Nederlands'], ['en', 'EN', 'English']].map(([id, l, name]) => `<button data-action="lang" data-id="${id}" lang="${id}" aria-label="${name}" aria-pressed="${id === state.lang}" class="${id === state.lang ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${kept ? '' : `<p class="section-footer warn first">${lostText()}</p>`}
+      <div class="section-title first">${tr('Mijn streamingdiensten', 'My streaming services')}</div>${chips('service', SERVICES, state.services)}
+      ${thin && thin.length ? `<p class="section-footer">${tr('Voor', 'For')} ${thin.join(', ').replace(/, ([^,]*)$/, tr(' en $1', ' and $1'))} ${tr('staan er nog weinig titels in. Het live aanbod hieronder lost dat op.', 'there are only a few titles so far. The live titles below fix that.')}</p>` : ''}
+      <div class="section-title">${tr('Genres die ik leuk vind', 'Genres I like')}</div>${chips('genre', GENRES.map((g) => [g[0], genreOf(g[0])]), state.genres)}
+      <p class="section-footer">${state.genres.length ? '' : tr('Niets gekozen, dus alle genres doen mee. ', 'None chosen, so all genres count. ')}${counts ? tr(`Nu ${counts} om uit te kiezen.`, `Now ${counts} to choose from.`) : ''}</p>
+      <div class="section-title">${tr('Live aanbod', 'Live titles')}</div>
+      ${DEMO ? `<div class="group"><div class="row">${tr('In dit voorbeeld kiest kiesje uit een vaste selectie. Het live aanbod werkt pas als de app op internet staat.', 'In this preview kiesje picks from a fixed selection. Live titles only work once the app is online.')}</div></div>`
+    : state.key ? `<div class="group list"><div class="row"><span>${live.busy ? tr('Aanbod ophalen', 'Getting titles') : live.titles ? tr('Staat aan', 'On') : tr('Nu even niet', 'Not right now')}</span><span class="row-value">${live.titles ? `${live.titles.length} ${tr('titels', 'titles')}` : ''}</span></div><button class="row danger" data-action="forget-key"><span>${tr('Verwijder de sleutel', 'Remove the key')}</span></button></div>${note()}`
+      : `<div class="group"><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="${tr('Sleutel van TMDB', 'TMDB key')}" placeholder="${tr('Plak hier je TMDB-sleutel', 'Paste your TMDB key here')}"></div><button class="primary-button wide" data-action="save-key">${tr('Zet het live aanbod aan', 'Turn on live titles')}</button><p class="section-footer">${tr('Nu kiest kiesje uit een vaste selectie. Met een gratis sleutel van', 'Right now kiesje picks from a fixed selection. With a free key from')} <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a> ${tr('ziet het wat er vandaag in Nederland op jouw diensten staat. De sleutel blijft op dit toestel.', 'it sees what’s on your services in the Netherlands today. The key stays on this device.')}</p>`}
+      <div class="section-title">${tr('Weergave', 'Appearance')}</div>${segment('theme', [['auto', tr('Automatisch', 'Automatic')], ['light', tr('Licht', 'Light')], ['dark', tr('Donker', 'Dark')]], state.theme, tr('Weergave', 'Appearance'))}
+      <div class="section-title">${tr('Over', 'About')}</div><p class="section-footer first">kiesje ${VERSION}. ${tr('Het aanbod van streamingdiensten verandert. Tik bij een titel op Waar te kijken om het na te gaan.', 'What streaming services offer changes. Tap Where to watch on a title to check.')}${DEMO ? '' : ` This product uses the TMDB API but is not endorsed or certified by TMDB. ${tr('Gegevens over waar je kunt kijken komen van JustWatch.', 'Data on where to watch comes from JustWatch.')}`}</p>`);
   }
 
   // ---------------------------------------------------------------- the page
@@ -402,17 +433,25 @@
     $('app').innerHTML = `${FIGURE_DEFS}<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
       <main id="scroller" class="scroller"><div class="page"><header class="top">${WORDMARK}<span id="count"></span></header>
         <div data-tab="pick" id="tab-pick"><div id="source"></div><div id="type"></div><div id="pick-blank"></div>
-          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin" aria-label="Draai het rad"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
+          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
           <button class="primary-button wide spin" id="spin" data-action="spin"><span class="in" id="spin-in"></span>${TAP}</button><div class="sr" id="say" role="status"></div></div>
         <div data-tab="discover" id="tab-discover" hidden></div><div data-tab="list" id="tab-list" hidden></div><div data-tab="seen" id="tab-seen" hidden></div><div data-tab="settings" id="tab-settings" hidden></div></div></main>
-      <nav class="nav" aria-label="Navigatie">${NAV.map(([id, label, d]) => `<button data-action="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('')}</nav>
+      <nav class="nav" id="nav">${NAV.map(([id, , d]) => `<button data-action="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span></span></button>`).join('')}</nav>
       <div class="dim" id="dim" data-action="close" hidden></div>
       <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" hidden><div class="sheet-grab" aria-hidden="true"></div>
-        <header class="sheet-head"><h2 id="sheet-title"></h2><button class="round-button" data-action="close" aria-label="Sluit">${ICON.close}</button></header><div class="sheet-body" id="sheet-body"></div></section>
+        <header class="sheet-head"><h2 id="sheet-title"></h2><button class="round-button" data-action="close" id="sheet-close">${ICON.close}</button></header><div class="sheet-body" id="sheet-body"></div></section>
       <div class="toast" id="toast" role="status"></div>${IOS ? '<div class="haptic" aria-hidden="true"><input type="checkbox" switch id="haptic" tabindex="-1"><label id="haptic-label" for="haptic"></label></div>' : ''}`;
     scroller = $('scroller');
     holdWheel();
     resetWheel();
+  }
+  /** The words that build() puts on the page once. */
+  function applyLang() {
+    document.documentElement.lang = state.lang;
+    $('hub').setAttribute('aria-label', tr('Draai het rad', 'Spin the wheel'));
+    $('nav').setAttribute('aria-label', tr('Navigatie', 'Navigation'));
+    $('sheet-close').setAttribute('aria-label', tr('Sluit', 'Close'));
+    for (const b of document.querySelectorAll('.nav button')) b.querySelector('span').textContent = tabName(b.dataset.id);
   }
   function render() {
     // a redrawn button keeps the focus, and a redrawn shelf its place
@@ -420,7 +459,7 @@
     const typed = $('key') && $('key').value, places = [...document.querySelectorAll('.cards')].map((c) => [c.id, c.scrollLeft]);
     document.querySelector('.page').classList.toggle('fit', tab === 'pick');
     for (const s of document.querySelectorAll('[data-tab]')) s.hidden = s.dataset.tab !== tab;
-    $('count').textContent = state.services.length > 2 ? `${state.services.length} diensten` : state.services.map((s) => nameOf(SERVICES, s)).join(' en ');
+    $('count').textContent = state.services.length > 2 ? `${state.services.length} ${tr('diensten', 'services')}` : state.services.map((s) => nameOf(SERVICES, s)).join(tr(' en ', ' and '));
     ({ pick: renderPick, discover: renderDiscover, list: () => renderList('list'), seen: () => renderList('seen'), settings: renderSettings })[tab]();
     fitWheel();
     if (typed && $('key')) $('key').value = typed;
@@ -450,11 +489,11 @@
     sheet = { id };
     $('toast').classList.remove('open');
     $('sheet-title').textContent = kindText(t);
-    const facts = [['Te zien op', servicesText(t)], ['Genre', t.genres.map((x) => nameOf(GENRES, x)).join(', ')]].filter((r) => r[1]);
-    $('sheet-body').innerHTML = `<div class="about">${tile(t, g, true)}<div><h3>${esc(t.name)}</h3><dl>${facts.map(([l, v]) => `<dt>${l}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
-      <p class="story" id="story">${esc(t.about || 'Er is nog geen beschrijving in het Nederlands.')}</p>
+    const facts = [[tr('Te zien op', 'Watch it on'), servicesText(t)], ['Genre', t.genres.map(genreOf).join(', ')]].filter((r) => r[1]);
+    $('sheet-body').innerHTML = `<div class="about">${tile(t, g, true)}<div><h3>${esc(nameIn(t))}</h3><dl>${facts.map(([l, v]) => `<dt>${l}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
+      <p class="story" id="story">${esc(aboutIn(t) || tr('Er is nog geen beschrijving in het Nederlands.', 'There is no description in English yet.'))}</p>
       ${marks(t, 'long', on('list'), on('seen'))}
-      <a class="primary-button wide" href="https://www.justwatch.com/nl/zoek?q=${encodeURIComponent(t.name)}" target="_blank" rel="noopener">Waar te kijken</a>`;
+      <a class="primary-button wide" href="https://www.justwatch.com/nl/zoek?q=${encodeURIComponent(nameIn(t))}" target="_blank" rel="noopener">${tr('Waar te kijken', 'Where to watch')}</a>`;
     el.hidden = dim.hidden = false;
     $('sheet-body').scrollTop = 0;
     if ($('story').scrollHeight > $('story').clientHeight + 2) $('story').tabIndex = 0; // only on a small screen: the text scrolls, the buttons stay
@@ -479,7 +518,7 @@
   function toast(text, back) {
     const el = $('toast');
     undo = back || null;
-    el.innerHTML = `<span>${esc(text)}</span>${back ? '<button data-action="undo">Zet terug</button>' : ''}`;
+    el.innerHTML = `<span>${esc(text)}</span>${back ? `<button data-action="undo">${tr('Zet terug', 'Undo')}</button>` : ''}`;
     el.classList.add('open');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('open'), back ? 6000 : 3500);
@@ -517,7 +556,7 @@
   }
 
   // ---------------------------------------------------------------- actions
-  const toggle = (key, id) => { state[key] = state[key].includes(id) ? state[key].filter((x) => x !== id) : [...state[key], id]; const could = kept; save(key); resetWheel(); render(); if (could && !kept) toast(lostText); };
+  const toggle = (key, id) => { state[key] = state[key].includes(id) ? state[key].filter((x) => x !== id) : [...state[key], id]; const could = kept; save(key); resetWheel(); render(); if (could && !kept) toast(lostText()); };
   const ACTIONS = {
     spin: () => spin(), close: closeSheet, tab: (el) => showTab(el.dataset.id),
     undo() { if (undo) undo(); undo = null; $('toast').classList.remove('open'); render(); },
@@ -529,16 +568,22 @@
     service: (el) => toggle('services', el.dataset.id), genre: (el) => toggle('genres', el.dataset.id),
     mark: (el) => mark(el.dataset.kind, el.dataset.id),
     kind(el) { listType = el.dataset.id; render(); },
-    'clear-seen'() { const old = state.seen; state.seen = {}; save('seen'); refill(); render(); toast('De lijst is leeg. Alles doet weer mee.', () => { state.seen = old; save('seen'); refill(); }); },
+    'clear-seen'() { const old = state.seen; state.seen = {}; save('seen'); refill(); render(); toast(tr('De lijst is leeg. Alles doet weer mee.', 'The list is empty. Everything can come up again.'), () => { state.seen = old; save('seen'); refill(); }); },
     'save-key'() {
       const key = $('key').value.trim();
-      if (!/^([0-9a-f]{32}|[\w-]+\.[\w-]+\.[\w-]+)$/i.test(key)) { toast('Dat lijkt geen TMDB-sleutel. Kopieer hem nog eens.'); return; }
+      if (!/^([0-9a-f]{32}|[\w-]+\.[\w-]+\.[\w-]+)$/i.test(key)) { toast(tr('Dat lijkt geen TMDB-sleutel. Kopieer hem nog eens.', 'That doesn’t look like a TMDB key. Copy it again.')); return; }
       $('key').value = '';
       state.key = key; save('key');
-      if (!state.services.length) toast('Kies ook je streamingdiensten.');
+      if (!state.services.length) toast(tr('Kies ook je streamingdiensten.', 'Choose your streaming services too.'));
       render(); loadLive();
     },
     'forget-key'() { state.key = ''; save('key'); LS.set('live', null); loadLive(); render(); },
+    lang(el) {
+      if (state.lang === el.dataset.id) return;
+      state.lang = el.dataset.id; save('lang');
+      $('toast').classList.remove('open');
+      applyLang(); render(); loadLive(); translateLists();
+    },
     theme(el) { state.theme = el.dataset.id; save('theme'); applyTheme(); render(); },
   };
   document.addEventListener('click', (e) => { const el = e.target.closest('[data-action]'); if (el && ACTIONS[el.dataset.action]) ACTIONS[el.dataset.action](el); });
@@ -560,7 +605,7 @@
   // ---------------------------------------------------------------- start
   function start(hot) {
     if (hot && hot.state) { load((k) => hot.state[k]); if (NAV.some((n) => n[0] === hot.tab)) tab = hot.tab; }
-    build(); applyTheme(); render(); fitScreen(); loadLive();
+    build(); applyLang(); applyTheme(); render(); fitScreen(); loadLive(); translateLists();
   }
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => ({ tab, state: { ...state, key: '' } }));

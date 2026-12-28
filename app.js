@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.5';
+  const VERSION = '1.6';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -450,12 +450,14 @@
     sheet = { id };
     $('toast').classList.remove('open');
     $('sheet-title').textContent = kindText(t);
-    $('sheet-body').innerHTML = `<div class="about">${tile(t, g, true)}<h3>${esc(t.name)}</h3><p>${esc(t.about || 'Er is nog geen beschrijving in het Nederlands.')}</p>
-      <div class="group list">${[['Te zien op', servicesText(t)], ['Genre', t.genres.map((x) => nameOf(GENRES, x)).join(', ')]].filter((r) => r[1]).map(([l, v]) => `<div class="row"><span>${l}</span><span class="row-value">${esc(v)}</span></div>`).join('')}</div></div>
+    const facts = [['Te zien op', servicesText(t)], ['Genre', t.genres.map((x) => nameOf(GENRES, x)).join(', ')]].filter((r) => r[1]);
+    $('sheet-body').innerHTML = `<div class="about">${tile(t, g, true)}<div><h3>${esc(t.name)}</h3><dl>${facts.map(([l, v]) => `<dt>${l}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
+      <p class="story" id="story">${esc(t.about || 'Er is nog geen beschrijving in het Nederlands.')}</p>
       ${marks(t, 'long', on('list'), on('seen'))}
       <a class="primary-button wide" href="https://www.justwatch.com/nl/zoek?q=${encodeURIComponent(t.name)}" target="_blank" rel="noopener">Waar te kijken</a>`;
     el.hidden = dim.hidden = false;
     $('sheet-body').scrollTop = 0;
+    if ($('story').scrollHeight > $('story').clientHeight + 2) $('story').tabIndex = 0; // only on a small screen: the text scrolls, the buttons stay
     el.getBoundingClientRect(); // so that it slides from below
     el.classList.add('open'); dim.classList.add('open');
     markSheet();

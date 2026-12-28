@@ -63,11 +63,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .nav {
   position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); width: min(100% - 24px, 480px);
   bottom: calc(var(--cut) + max(14px, var(--safe-bottom) - 8px));
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px; border-radius: 30px;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 6px; border-radius: 30px;
   background: var(--nav); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: 0 12px 34px rgba(20, 45, 95, .2);
 }
 .nav button { display: grid; justify-items: center; gap: 2px; padding: 7px 0 6px; border-radius: 24px; color: var(--secondary); font-size: 11px; letter-spacing: -.01em; font-weight: 600; transition: background .2s, color .2s; }
 .nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 359px) { .nav button { font-size: 9.5px; } }
 .nav button.on { color: var(--accent); background: var(--tint); }
 
 /* ---------- Draaien ---------- */
@@ -92,13 +93,34 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .haptic { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .hub[aria-disabled="true"], .spin[aria-disabled="true"] { cursor: default; }
 .buddy { display: block; width: 100%; height: auto; overflow: visible; }
-.result { flex: none; min-height: 70px; margin: 12px 14px 0; display: grid; }
+.result { flex: none; align-content: center; min-height: 126px; margin: 12px 14px 0; display: grid; }
 .result b, .result small { display: block; }
 .result small { font-size: 14px; font-weight: 500; line-height: 1.3; }
 .ask { align-self: center; text-align: center; } .ask b { font-size: 23px; line-height: 1.2; letter-spacing: -.02em; } .ask small { margin-top: 3px; color: var(--secondary); }
 .won { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 11px 20px 12px 22px; border-radius: 28px; background: var(--accent); color: var(--on-accent); animation: k-pop .5s cubic-bezier(.3, 1.6, .5, 1); }
 .won span { min-width: 0; } .won b { font-size: 21px; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; } .won small { margin-bottom: 1px; opacity: .92; }
 .won .chevron { width: 9px; height: 15px; flex: none; }
+
+/* The buttons for the kijklijst and Gezien */
+.marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mark { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 10px; border-radius: 22px; background: var(--tint); color: var(--accent); font-size: 15px; font-weight: 600; text-align: center; line-height: 1.15; }
+.mark svg { width: 20px; height: 20px; flex: none; }
+.mark.on { background: var(--accent); color: var(--on-accent); }
+.marks.wide { margin-top: 8px; }
+.marks.small .mark { padding: 0; }
+.card .marks { gap: 6px; margin-top: 7px; } .card .mark { background: var(--card); box-shadow: var(--shadow); } .card .mark.on { background: var(--accent); }
+.marks.long { margin-top: 14px; } .marks.long .mark { min-height: 50px; border-radius: 25px; }
+.open { display: block; width: 100%; border-radius: 22px; }
+.amount { margin-left: auto; padding-right: 4px; font-size: 15px; font-weight: 500; color: var(--secondary); }
+.titles { margin-top: 14px; }
+.title-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.title-row .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.title-row .marks { flex: none; grid-template-columns: 44px 44px; gap: 6px; }
+.thumb { position: relative; flex: none; display: grid; place-items: center; width: 46px; height: 66px; border-radius: 12px; overflow: hidden; background: linear-gradient(165deg, var(--a), var(--b)); color: var(--i, #fff); box-shadow: inset 0 0 0 1px var(--separator); }
+.thumb svg { width: 20px; height: 20px; } .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.what { min-width: 0; } .what b, .what small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.what b { font-size: 16px; line-height: 1.2; letter-spacing: -.01em; } .what small { margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--secondary); }
+
 #pick-blank .blank { margin-top: 12px; }
 
 .confetti { position: absolute; left: 50%; bottom: 60px; pointer-events: none; }
@@ -199,7 +221,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* ---------- Small phones ---------- */
 
 .small .wheel-card { min-height: 300px; margin-top: 10px; padding: 10px 0; }
-.small .result { margin-top: 8px; min-height: 62px; }
+.small .result { margin-top: 8px; min-height: 112px; } .small .marks.wide { margin-top: 6px; }
 .small .won b { font-size: 18px; } .small .won { padding-block: 8px; }
 .small .spin { min-height: 54px; margin-top: 11px; margin-bottom: 11px; }
 

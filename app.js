@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.0';
+  const VERSION = '1.1';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -117,7 +117,7 @@
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   const SLICES = 8;
   const wheel = { on: [], at: 0, spinning: null, winner: null };
-  const COLORS = [['#C2185B', '#fff'], ['#FFD0E0', '#2B0F1C'], ['#FFC94D', '#2B0F1C'], ['#FF8DB4', '#2B0F1C']];
+  const COLORS = [['#C4161F', '#fff'], ['#FFEBC4', '#241714'], ['#3B2D29', '#fff'], ['#FFC02E', '#241714']];
   /** At most two lines; what doesn't fit ends in dots. */
   function wrap(name, max) {
     const lines = [''];
@@ -131,11 +131,11 @@
   /* The arrow is on the right, so the chosen title ends up the right way up. Slice i has its middle at i × size. */
   function wheelSVG() {
     const n = wheel.on.length, size = 360 / n, p = (deg, r) => `${(Math.cos(deg * Math.PI / 180) * r).toFixed(2)} ${(Math.sin(deg * Math.PI / 180) * r).toFixed(2)}`;
-    return `<svg viewBox="-100 -100 200 200" aria-hidden="true"><circle r="99" fill="var(--rim)"/><circle r="95" fill="var(--card)"/>${wheel.on.map((t, i) => {
+    return `<svg viewBox="-100 -100 200 200" aria-hidden="true"><circle r="99" fill="var(--rim)"/><circle r="95" fill="#1B1210"/>${wheel.on.map((t, i) => {
       const [bg, ink] = COLORS[n % 4 === 1 && i === n - 1 && n > 1 ? 1 : i % 4], lines = wrap(t.name, 13), a = i * size, long = Math.max(...lines.map((l) => l.length)), fs = long > 11 ? 7.3 : long > 9 ? 8.4 : 9.8;
       const shape = n === 1 ? `<circle r="95" fill="${bg}"/>` : `<path d="M0 0L${p(a - size / 2, 95)}A95 95 0 0 1 ${p(a + size / 2, 95)}Z" fill="${bg}"/>`;
       return `<g class="slice" data-i="${i}">${shape}<text transform="rotate(${a})" text-anchor="end" fill="${ink}" font-size="${fs}">${lines.map((l, k) => `<tspan x="84" y="${((k - (lines.length - 1) / 2) * fs * 1.08 + fs * 0.35).toFixed(2)}">${esc(l)}</tspan>`).join('')}</text></g>`;
-    }).join('')}${[...Array(24)].map((_, i) => `<circle cx="${p(i * 15, 97).split(' ')[0]}" cy="${p(i * 15, 97).split(' ')[1]}" r="1.1" fill="#fff" opacity=".85"/>`).join('')}</svg>`;
+    }).join('')}${[...Array(24)].map((_, i) => `<circle cx="${p(i * 15, 97).split(' ')[0]}" cy="${p(i * 15, 97).split(' ')[1]}" r="1.4" fill="#FFD872"/>`).join('')}</svg>`;
   }
   function resetWheel() {
     if (wheel.spinning) wheel.spinning.cancel();
@@ -173,7 +173,7 @@
     el.setAttribute('aria-hidden', 'true');
     el.innerHTML = [...Array(26)].map((_, i) => {
       const round = i % 3 === 0, w = round ? r(8, 12) : r(6, 9);
-      return `<i style="--c:${['#EC3F7F', '#FFC83D', '#2FA35A', '#4B8BF5', '#FF9DC0'][i % 5]};--w:${w}px;--h:${round ? w : r(12, 18)}px;--x:${r(-190, 190)}px;--y:${r(-230, -50)}px;--r:${r(-260, 260)}deg;--t:${r(1.2, 1.9)}s"></i>`;
+      return `<i style="--c:${['#D31C27', '#FFC83D', '#FFF1D0', '#F59B1C', '#FFE08A'][i % 5]};--w:${w}px;--h:${round ? w : r(12, 18)}px;--x:${r(-190, 190)}px;--y:${r(-230, -50)}px;--r:${r(-260, 260)}deg;--t:${r(1.2, 1.9)}s"></i>`;
     }).join('');
     $('wheel-card').appendChild(el);
     setTimeout(() => el.remove(), 2000);
@@ -186,8 +186,8 @@
     close: icon('M6 6l12 12M18 6 6 18', 2.4), check: icon('M5 12.5l4.5 4.5L19 7.5', 3), turn: icon('M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5', 2.4),
     chevron: '<svg class="chevron" viewBox="0 0 8 13" aria-hidden="true"><path d="M1.5 1.5 6.5 6.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
-  /** The logo: kiesje in Inter Black, with a little molar as the dot on the j. */
-  const WORDMARK = `<svg class="wordmark" viewBox="0 -880 3000 1100" role="img" aria-label="kiesje"><path fill="currentColor" d="M49.8 0H246.1V-155.3L275.4 -192.4L386.7 0H610.4L419.9 -306.6L605.5 -545.9H384.8L252.9 -362.3H246.1V-727.5H49.8ZM656.2 0H852.5V-545.9H656.2ZM753.9 -601.6C807.1 -601.6 850.6 -641.6 850.6 -691.4C850.6 -741.2 807.1 -781.2 753.9 -781.2C700.7 -781.2 657.2 -741.2 657.2 -691.4C657.2 -641.6 700.7 -601.6 753.9 -601.6ZM1213.9 9.8C1353 9.8 1444.8 -51.8 1472.7 -149.9L1299.8 -175.3C1288.1 -145 1257.8 -127.9 1217.8 -127.9C1163.6 -127.9 1127.4 -160.2 1125 -227.5H1480.5V-272.5C1480.5 -446.3 1374 -552.7 1209 -552.7C1040 -552.7 932.6 -440.4 932.6 -271.5C932.6 -94.7 1038.6 9.8 1213.9 9.8ZM1126.5 -335C1132.3 -386.7 1161.1 -415 1210.9 -415C1260.7 -415 1289.6 -386.7 1295.4 -335ZM1802.2 9.8C1958 9.8 2071.3 -63.5 2071.3 -180.7C2071.3 -261.2 2016.6 -308.6 1905.3 -328.1L1793.9 -347.7C1752.9 -355 1742.2 -370.6 1742.2 -386.7C1742.2 -409.2 1769 -421.9 1802.7 -421.9C1840.8 -421.9 1872.1 -405.8 1880.9 -370.1L2053.7 -395C2036.6 -494.1 1943.4 -552.7 1798.8 -552.7C1642.6 -552.7 1546.9 -488.8 1546.9 -375C1546.9 -289.1 1602.1 -234.9 1712.9 -214.8L1809.6 -197.3C1852.5 -189.5 1872.1 -178.2 1872.1 -157.2C1872.1 -134.8 1849.6 -123 1811 -123C1755.4 -123 1728.5 -147 1715.8 -189.9L1534.2 -163.6C1552.7 -56.2 1653.8 9.8 1802.2 9.8ZM2146.5 -545.9V14.6C2146.5 45.9 2132.3 59.6 2085 59.6H2062.5V204.1H2102.5C2246.1 204.1 2342.8 162.1 2342.8 18.6V-545.9ZM2704.1 9.8C2843.3 9.8 2935.1 -51.8 2962.9 -149.9L2790 -175.3C2778.3 -145 2748 -127.9 2708 -127.9C2653.8 -127.9 2617.7 -160.2 2615.2 -227.5H2970.7V-272.5C2970.7 -446.3 2864.3 -552.7 2699.2 -552.7C2530.3 -552.7 2422.9 -440.4 2422.9 -271.5C2422.9 -94.7 2528.8 9.8 2704.1 9.8ZM2616.7 -335C2622.6 -386.7 2651.4 -415 2701.2 -415C2751 -415 2779.8 -386.7 2785.6 -335Z"/><path transform="translate(2245 -622)" d="M0 -190C22 -222 62 -240 98 -226C146 -206 148 -146 128 -102C116 -74 112 0 72 0C40 0 44 -76 0 -76C-44 -76 -40 0 -72 0C-112 0 -116 -74 -128 -102C-148 -146 -146 -206 -98 -226C-62 -240 -22 -222 0 -190Z" fill="var(--logo)"/></svg>`;
+  /** The logo: kiesje in Inter Black, with a little bucket of popcorn as the dot on the j. */
+  const WORDMARK = `<svg class="wordmark" viewBox="0 -880 3000 1100" role="img" aria-label="kiesje"><path fill="currentColor" d="M49.8 0H246.1V-155.3L275.4 -192.4L386.7 0H610.4L419.9 -306.6L605.5 -545.9H384.8L252.9 -362.3H246.1V-727.5H49.8ZM656.2 0H852.5V-545.9H656.2ZM753.9 -601.6C807.1 -601.6 850.6 -641.6 850.6 -691.4C850.6 -741.2 807.1 -781.2 753.9 -781.2C700.7 -781.2 657.2 -741.2 657.2 -691.4C657.2 -641.6 700.7 -601.6 753.9 -601.6ZM1213.9 9.8C1353 9.8 1444.8 -51.8 1472.7 -149.9L1299.8 -175.3C1288.1 -145 1257.8 -127.9 1217.8 -127.9C1163.6 -127.9 1127.4 -160.2 1125 -227.5H1480.5V-272.5C1480.5 -446.3 1374 -552.7 1209 -552.7C1040 -552.7 932.6 -440.4 932.6 -271.5C932.6 -94.7 1038.6 9.8 1213.9 9.8ZM1126.5 -335C1132.3 -386.7 1161.1 -415 1210.9 -415C1260.7 -415 1289.6 -386.7 1295.4 -335ZM1802.2 9.8C1958 9.8 2071.3 -63.5 2071.3 -180.7C2071.3 -261.2 2016.6 -308.6 1905.3 -328.1L1793.9 -347.7C1752.9 -355 1742.2 -370.6 1742.2 -386.7C1742.2 -409.2 1769 -421.9 1802.7 -421.9C1840.8 -421.9 1872.1 -405.8 1880.9 -370.1L2053.7 -395C2036.6 -494.1 1943.4 -552.7 1798.8 -552.7C1642.6 -552.7 1546.9 -488.8 1546.9 -375C1546.9 -289.1 1602.1 -234.9 1712.9 -214.8L1809.6 -197.3C1852.5 -189.5 1872.1 -178.2 1872.1 -157.2C1872.1 -134.8 1849.6 -123 1811 -123C1755.4 -123 1728.5 -147 1715.8 -189.9L1534.2 -163.6C1552.7 -56.2 1653.8 9.8 1802.2 9.8ZM2146.5 -545.9V14.6C2146.5 45.9 2132.3 59.6 2085 59.6H2062.5V204.1H2102.5C2246.1 204.1 2342.8 162.1 2342.8 18.6V-545.9ZM2704.1 9.8C2843.3 9.8 2935.1 -51.8 2962.9 -149.9L2790 -175.3C2778.3 -145 2748 -127.9 2708 -127.9C2653.8 -127.9 2617.7 -160.2 2615.2 -227.5H2970.7V-272.5C2970.7 -446.3 2864.3 -552.7 2699.2 -552.7C2530.3 -552.7 2422.9 -440.4 2422.9 -271.5C2422.9 -94.7 2528.8 9.8 2704.1 9.8ZM2616.7 -335C2622.6 -386.7 2651.4 -415 2701.2 -415C2751 -415 2779.8 -386.7 2785.6 -335Z"/><g transform="translate(2245 -622)"><g fill="#F7B21B"><circle cx="-76" cy="-158" r="54"/><circle cx="76" cy="-158" r="54"/><circle cy="-192" r="66"/></g><path d="M-128 -142H128L94 0H-94Z" fill="var(--logo)" stroke="var(--logo)" stroke-width="16" stroke-linejoin="round"/></g></svg>`;
   const NAV = [
     ['pick', 'Draaien', 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 3.500v6M12 14.500v6M3.500 12h6M14.500 12h6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z'],
     ['discover', 'Ontdekken', 'M5.500 4.500h13A2 2 0 0 1 20.500 6.500v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8.500 20h7M10.500 8.200v4.600l3.800-2.300z'],
@@ -375,7 +375,7 @@
     const dark = state.theme === 'dark' || (state.theme !== 'light' && (viewer ? viewer === 'dark' : systemDark.matches));
     document.documentElement.classList.toggle('dark', dark);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = sheet ? (dark ? '#1B0710' : '#AA8590') : dark ? '#35111F' : '#FBE0EA';
+    if (meta) meta.content = sheet ? (dark ? '#0E0B0A' : '#918473') : dark ? '#1F1917' : '#F8E9CC';
   }
 
   // ---------------------------------------------------------------- actions

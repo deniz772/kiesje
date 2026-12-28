@@ -1,15 +1,17 @@
-/* kiesje: the character. A little molar (in Dutch also a "kiesje") with the faces from restje and buitje.
+/* kiesje: the character. A bucket of popcorn with the faces from restje and buitje.
    Drawn as SVG (viewBox 200 × 190). */
 const FIGURE_DEFS = (() => {
   const rad = (id, a, b, c) => `<radialGradient id="k-${id}" cx=".38" cy=".24" r=".88"><stop offset="0" stop-color="${a}"/><stop offset=".55" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></radialGradient>`;
   return `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
     <radialGradient id="k-gloss"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="k-blush"><stop offset="0" stop-color="#FF6F92" stop-opacity=".8"/><stop offset="1" stop-color="#FF6F92" stop-opacity="0"/></radialGradient>
-    ${rad('tooth', '#FFFFFF', '#FFF6F9', '#E3A9C0')}</defs></svg>`;
+    <radialGradient id="k-blush"><stop offset="0" stop-color="#FF7A4D" stop-opacity=".8"/><stop offset="1" stop-color="#FF7A4D" stop-opacity="0"/></radialGradient>
+    <radialGradient id="k-corn" gradientUnits="userSpaceOnUse" cx="-5" cy="-10" r="34"><stop offset="0" stop-color="#FFFDF2"/><stop offset=".5" stop-color="#FFEBA8"/><stop offset="1" stop-color="#F8BE45"/></radialGradient>
+    <linearGradient id="k-shade"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#5A0808" stop-opacity=".26"/></linearGradient>
+    <clipPath id="k-cup"><path d="M22 70H178L160 172Q158 184 146 184H54Q42 184 40 172Z"/></clipPath></defs></svg>`;
 })();
 
 const figure = (() => {
-  const INK = '#3A1426';
+  const INK = '#2E1712';
   function face(mood) {
     const line = (d, w = 3.8) => `<path d="${d}" fill="none" stroke="${INK}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
     const eye = (x) => `<g transform="translate(${x} 0)"><ellipse rx="6.4" ry="8.4" fill="${INK}"/><circle cx="2.2" cy="-3.2" r="2.5" fill="#fff"/><circle cx="-2" cy="3.4" r="1.2" fill="#fff" opacity=".7"/></g>`;
@@ -23,6 +25,11 @@ const figure = (() => {
     return `<g class="b-eyes">${eyes}</g>${mouth}<ellipse cx="-37" cy="13" rx="10" ry="7" fill="url(#k-blush)"/><ellipse cx="37" cy="13" rx="10" ry="7" fill="url(#k-blush)"/>`;
   }
   const gloss = (x, y, rx, ry, a = -24) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="url(#k-gloss)" transform="rotate(${a} ${x} ${y})"/>`;
-  const TOOTH = 'M100 34C112 22 130 14 148 17C176 21 190 46 187 76C185 97 176 111 171 128C166 146 163 180 142 181C122 182 124 138 100 138C76 138 78 182 58 181C37 180 34 146 29 128C24 111 15 97 13 76C10 46 24 21 52 17C70 14 88 22 100 34Z';
-  return (mood = 'calm', big = false) => `<svg class="buddy${big ? ' big' : ''}" viewBox="0 0 200 190" aria-hidden="true"><g class="b-float"><path d="${TOOTH}" fill="url(#k-tooth)"/><path d="M80 40Q91 40 100 50Q109 40 120 40" fill="none" stroke="#E3A9C0" stroke-opacity=".75" stroke-width="5" stroke-linecap="round"/>${gloss(50, 42, 24, 13)}<g transform="translate(100 88) scale(1.3)">${face(mood)}</g></g></svg>`;
+  /* One popped kernel: a few round lobes that catch the light. */
+  const LOBES = '<circle cx="-13" cy="3" r="10.500"/><circle cx="13" cy="4" r="10"/><circle cx="-6" cy="-11" r="11"/><circle cx="9" cy="-9" r="10"/><circle cx="1" cy="9" r="11"/>';
+  const corn = (x, y, s, a) => `<g transform="translate(${x} ${y}) rotate(${a}) scale(${s})"><g stroke="#D9921F" stroke-width="3.200">${LOBES}</g><g fill="url(#k-corn)">${LOBES}</g><path d="M-9 -1Q-3 3 0 -3M2 0Q7 3 10 -1" fill="none" stroke="#D9921F" stroke-width="2.400" stroke-linecap="round"/></g>`;
+  const CORN = [[66, 38, 1, -20], [134, 38, 1, 25], [100, 26, 1.12, 4], [38, 60, 1, -35], [162, 60, 1, 30], [82, 56, 1.05, 15], [120, 57, 1.05, -12]].map((c) => corn(...c)).join('');
+  const stripe = (l, r, bl, br) => `<path d="M${l} 60H${r}L${br} 190H${bl}Z" fill="#D31C27"/>`;
+  const CUP = `<g clip-path="url(#k-cup)"><path d="M10 60H190V190H10Z" fill="#FFF6E2"/>${stripe(44, 67, 58, 75)}${stripe(89, 111, 92, 108)}${stripe(133, 156, 125, 142)}<path d="M10 60H190V190H10Z" fill="url(#k-shade)"/></g>`;
+  return (mood = 'calm', big = false) => `<svg class="buddy${big ? ' big' : ''}" viewBox="0 0 200 190" aria-hidden="true"><g class="b-float">${CORN}${CUP}<rect x="15" y="64" width="170" height="15" rx="7.500" fill="#A90F18"/><ellipse cx="100" cy="128" rx="58" ry="39" fill="#FFF6E2"/>${gloss(48, 71, 26, 4, 0)}<g transform="translate(100 121) scale(1.12)">${face(mood)}</g></g></svg>`;
 })();

@@ -7,7 +7,7 @@ Je keuzes staan alleen op je eigen toestel.
 
 - `index.html`: de pagina
 - `style.css`: het uiterlijk, licht en donker
-- `figures.js`: het kiesje
+- `figures.js`: het bakje popcorn
 - `titles.js`: de diensten, de genres en de vaste selectie titels
 - `app.js`: het rad, Ontdekken en de instellingen
 - `sw.js`: laat de app zonder internet werken; verhoog `CACHE` bij een nieuwe versie

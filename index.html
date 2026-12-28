@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>kiesje</title>
   <meta name="description" content="Wat gaan we kijken? kiesje kiest een film of serie.">
-  <meta name="theme-color" content="#FBE0EA">
+  <meta name="theme-color" content="#F8E9CC">
   <script>
     // Before the first paint, so the page never flashes in the wrong colours.
     (function () {
@@ -13,7 +13,7 @@
       try { t = JSON.parse(localStorage.getItem('kiesje.theme')); } catch (e) { /* automatic */ }
       var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.classList.toggle('dark', dark);
-      if (dark) document.querySelector('meta[name="theme-color"]').content = '#35111F';
+      if (dark) document.querySelector('meta[name="theme-color"]').content = '#1F1917';
     })();
   </script>
   <meta name="apple-mobile-web-app-capable" content="yes">

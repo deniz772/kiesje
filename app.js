@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.2';
+  const VERSION = '1.3';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -143,29 +143,95 @@
     $('disc').style.transform = '';
     document.querySelectorAll('.confetti').forEach((x) => x.remove());
   }
-  function spin() {
-    const from = pool(state.type);
-    if (from.length < 2 || wheel.spinning || live.busy) return;
-    if (wheel.winner) wheel.on = draw(from, SLICES); // every next turn gets new titles
-    const n = wheel.on.length, size = 360 / n, pick = randomBelow(n), won = wheel.on[pick];
-    wheel.winner = null;
-    // the pick is made first; the wheel then turns until that slice is at the arrow
-    let to = -pick * size + (Math.random() - 0.5) * size * 0.7;
-    const start = ((wheel.at % 360) + 360) % 360;
-    while (to < start + (calm.matches ? 0 : 1800)) to += 360;
+  /* The tick you feel. Android has vibrate(). An iPhone only ticks when a real switch flips: since iOS 26.5 that takes
+     your own tap, so the buttons carry a label for a hidden switch. Up to iOS 26.4 a script may flip it as well. */
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const TAP = IOS ? '<label class="tap" for="haptic" aria-hidden="true"></label>' : '';
+  let ticked = 0;
+  function tick(ms = 8) {
+    const now = performance.now();
+    if (now - ticked < 45) return; // faster than this feels like a buzz
+    ticked = now;
+    if (navigator.vibrate) navigator.vibrate(ms); else if (IOS) $('haptic-label').click();
+  }
+  /** Turns the disc, with a tick for every slice that passes the arrow. */
+  function turnTo(deg) {
+    const size = 360 / wheel.on.length, passed = Math.round(wheel.at / size) !== Math.round(deg / size);
+    wheel.at = deg;
+    $('disc').style.transform = `rotate(${deg}deg)`;
+    if (passed) tick();
+  }
+  const mayTurn = () => pool(state.type).length > 1 && !wheel.spinning && !live.busy;
+  /** Every next turn gets new titles. */
+  function freshTitles() { if (wheel.winner) { wheel.on = draw(pool(state.type), SLICES); wheel.winner = null; } }
+  /** `speed` in degrees per second is how fast you threw the wheel; without it the button was used. */
+  function spin(speed) {
+    if (!mayTurn()) return;
+    freshTitles();
+    const n = wheel.on.length, size = 360 / n, pick = randomBelow(n), won = wheel.on[pick], start = wheel.at;
+    const byHand = typeof speed === 'number', way = byHand && speed < 0 ? -1 : 1, v = byHand ? Math.min(2400, Math.max(420, Math.abs(speed))) : 0;
+    // the pick is made first, so a throw is just as fair; the wheel then turns until that slice is at the arrow
+    const aim = -pick * size + (Math.random() - 0.5) * size * 0.7, far = start + way * (byHand ? v * (3 + v / 1200) / 3 : 1980);
+    const to = far + ((((aim - far + 180) % 360) + 360) % 360) - 180;
+    // a throw starts at the speed of your finger and slows down from there
+    const power = byHand ? 3 : 4, time = byHand ? 3000 * Math.abs(to - start) / v : 4600;
     const land = () => {
-      wheel.at = to; wheel.spinning = null; wheel.winner = won;
-      $('disc').style.transform = `rotate(${to}deg)`;
+      wheel.spinning = null; wheel.winner = won;
+      wheel.at = ((to % 360) + 360) % 360;
+      $('disc').style.transform = `rotate(${wheel.at}deg)`;
       render();
       $('say').textContent = '';
       setTimeout(() => { if (wheel.winner === won) $('say').textContent = `Dit wordt het: ${won.name}`; }, 60);
-      if (!calm.matches) { confetti(); if (navigator.vibrate) navigator.vibrate(18); }
+      if (!calm.matches) { confetti(); ticked = 0; tick(18); }
     };
-    if (calm.matches || !$('disc').animate) { land(); return; }
-    const move = $('disc').animate([{ transform: `rotate(${start}deg)` }, { transform: `rotate(${to}deg)` }], { duration: 4600, easing: 'cubic-bezier(.15, .7, .1, 1)', fill: 'forwards' });
-    wheel.spinning = move;
-    move.onfinish = () => { if (wheel.spinning !== move) return; land(); move.cancel(); };
+    if (calm.matches) { land(); return; }
+    let frame = 0, began = 0;
+    const step = (now) => {
+      began ||= now;
+      const p = Math.min(1, (now - began) / time);
+      turnTo(start + (to - start) * (1 - (1 - p) ** power));
+      if (p < 1) frame = requestAnimationFrame(step); else land();
+    };
+    frame = requestAnimationFrame(step);
+    wheel.spinning = { cancel: () => cancelAnimationFrame(frame) };
     render();
+  }
+  /** Turning by hand: the disc follows your finger, and a flick throws it. */
+  function holdWheel() {
+    const disc = $('disc');
+    let held = null;
+    const angle = (e) => { const r = $('wheel').getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
+    disc.addEventListener('pointerdown', (e) => {
+      if (held || e.button || !mayTurn()) return;
+      held = { id: e.pointerId, x: e.clientX, y: e.clientY, last: angle(e), on: null, trail: [] };
+      disc.setPointerCapture(e.pointerId);
+    });
+    disc.addEventListener('pointermove', (e) => {
+      if (!held || e.pointerId !== held.id) return;
+      if (!held.on) {
+        if (Math.hypot(e.clientX - held.x, e.clientY - held.y) < 6) return;
+        if (!mayTurn()) { held = null; return; }
+        freshTitles(); render();
+        held.on = wheel.on; held.last = angle(e);
+      }
+      if (held.on !== wheel.on || wheel.spinning) { held = null; return; } // the titles changed meanwhile
+      const now = angle(e), by = ((now - held.last + 540) % 360) - 180;
+      held.last = now;
+      turnTo(wheel.at + by);
+      held.trail.push([e.timeStamp, wheel.at]);
+      held.trail = held.trail.filter(([t]) => e.timeStamp - t < 100);
+    });
+    const release = (e) => {
+      if (!held || e.pointerId !== held.id) return;
+      const { on, trail } = held;
+      held = null;
+      const [first, last] = [trail[0], trail.at(-1)];
+      if (e.type !== 'pointerup' || on !== wheel.on || trail.length < 2 || e.timeStamp - last[0] > 80 || last[0] === first[0]) return;
+      const speed = (last[1] - first[1]) / (last[0] - first[0]) * 1000;
+      if (Math.abs(speed) > 90) spin(speed); // slower than that is only moving it
+    };
+    disc.addEventListener('pointerup', release);
+    disc.addEventListener('pointercancel', release);
   }
   function confetti() {
     const el = document.createElement('div'), r = (a, b) => a + Math.random() * (b - a);
@@ -214,10 +280,10 @@
     $('wheel-card').dataset.mood = live.busy || spinning ? 'spin' : w ? 'good' : 'calm';
     setHTML('disc', wheelSVG());
     document.querySelectorAll('.slice').forEach((s) => { const won = wheel.on[s.dataset.i] === w; s.classList.toggle('off', !!w && !won); s.classList.toggle('win', !!w && won); });
-    setHTML('hub', figure(live.busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
+    setHTML('hub-in', figure(live.busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
     setHTML('result', w ? `<button class="won" data-action="title" data-id="${esc(w.id)}"><span><small>${esc(kindText(w))} · ${esc(servicesText(w))}</small><b>${esc(w.name)}</b></span>${ICON.chevron}</button>`
-      : `<div class="ask"><b>${live.busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed ? esc(live.failed) : live.busy ? 'Een paar tellen' : n === 1 ? 'Er is nog maar één titel over. Kies er genres of diensten bij.' : `Uit ${n} titels op jouw diensten`}</small></div>`);
-    setHTML('spin', `${ICON.turn}<span>${spinning ? 'Even kiezen' : w ? 'Draai nog een keer' : 'Draai het rad'}</span>`);
+      : `<div class="ask"><b>${live.busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed ? esc(live.failed) : live.busy ? 'Een paar tellen' : n === 1 ? 'Er is nog maar één titel over. Kies er genres of diensten bij.' : `Uit ${n} titels. Geef het rad een zwieper.`}</small></div>`);
+    setHTML('spin-in', `${ICON.turn}<span>${spinning ? 'Even kiezen' : w ? 'Draai nog een keer' : 'Draai het rad'}</span>`);
     for (const id of ['spin', 'hub']) if (spinning || live.busy || n < 2) $(id).setAttribute('aria-disabled', 'true'); else $(id).removeAttribute('aria-disabled');
   }
 
@@ -267,15 +333,16 @@
     $('app').innerHTML = `${FIGURE_DEFS}<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
       <main id="scroller" class="scroller"><div class="page"><header class="top">${WORDMARK}<span id="count"></span></header>
         <div data-tab="pick" id="tab-pick"><div id="type"></div><div id="pick-blank"></div>
-          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin" aria-label="Draai het rad"></button></div></div><div class="result" id="result"></div></section>
-          <button class="primary-button wide spin" id="spin" data-action="spin"></button><div class="sr" id="say" role="status"></div></div>
+          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin" aria-label="Draai het rad"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
+          <button class="primary-button wide spin" id="spin" data-action="spin"><span class="in" id="spin-in"></span>${TAP}</button><div class="sr" id="say" role="status"></div></div>
         <div data-tab="discover" id="tab-discover" hidden></div><div data-tab="settings" id="tab-settings" hidden></div></div></main>
       <nav class="nav" aria-label="Navigatie">${NAV.map(([id, label, d]) => `<button data-action="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('')}</nav>
       <div class="dim" id="dim" data-action="close" hidden></div>
       <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" hidden><div class="sheet-grab" aria-hidden="true"></div>
         <header class="sheet-head"><h2 id="sheet-title"></h2><button class="round-button" data-action="close" aria-label="Sluit">${ICON.close}</button></header><div class="sheet-body" id="sheet-body"></div></section>
-      <div class="toast" id="toast" role="status"></div>`;
+      <div class="toast" id="toast" role="status"></div>${IOS ? '<div class="haptic" aria-hidden="true"><input type="checkbox" switch id="haptic" tabindex="-1"><label id="haptic-label" for="haptic"></label></div>' : ''}`;
     scroller = $('scroller');
+    holdWheel();
     resetWheel();
   }
   function render() {
@@ -381,7 +448,7 @@
   // ---------------------------------------------------------------- actions
   const toggle = (key, id) => { state[key] = state[key].includes(id) ? state[key].filter((x) => x !== id) : [...state[key], id]; const could = kept; save(key); resetWheel(); render(); if (could && !kept) toast(lostText); };
   const ACTIONS = {
-    spin, close: closeSheet, tab: (el) => showTab(el.dataset.id),
+    spin: () => spin(), close: closeSheet, tab: (el) => showTab(el.dataset.id),
     undo() { if (undo) undo(); undo = null; $('toast').classList.remove('open'); render(); },
     title: (el) => openSheet(el.dataset.id, el.dataset.genre),
     type(el) { state.type = el.dataset.id; save('type'); resetWheel(); render(); },

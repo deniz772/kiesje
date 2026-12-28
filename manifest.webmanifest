@@ -1,0 +1,17 @@
+{
+  "name": "kiesje",
+  "short_name": "kiesje",
+  "description": "Wat gaan we kijken? kiesje kiest een film of serie.",
+  "lang": "nl",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FBE0EA",
+  "theme_color": "#FBE0EA",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

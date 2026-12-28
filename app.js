@@ -1,0 +1,438 @@
+/* kiesje: spins a wheel to pick what to watch, from the streaming services and genres you like.
+   Everything you choose stays on the phone (localStorage). */
+(function () {
+  'use strict';
+  const VERSION = '1.0';
+  const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
+  const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
+
+  // ---------------------------------------------------------------- storage and state
+  let kept = true; // false when this device refuses to save; the app then works until you close it
+  const LS = {
+    get(key, fallback) { try { const v = JSON.parse(localStorage.getItem('kiesje.' + key)); return v == null ? fallback : v; } catch (e) { return fallback; } },
+    set(key, value) { try { localStorage.setItem('kiesje.' + key, JSON.stringify(value)); kept = true; } catch (e) { if (key !== 'live') kept = false; } },
+  };
+  const known = (list, v) => (Array.isArray(v) ? list.map((x) => x[0]).filter((id) => v.includes(id)) : []);
+  const state = { theme: 'auto', services: [], genres: [], type: 'all', shelf: 'film', seen: {}, key: '' };
+  function load(from) {
+    const seen = from('seen'), type = from('type'), key = from('key');
+    Object.assign(state, {
+      theme: ['light', 'dark'].includes(from('theme')) ? from('theme') : 'auto',
+      services: known(SERVICES, from('services')), genres: known(GENRES, from('genres')),
+      type: ['film', 'serie'].includes(type) ? type : 'all', shelf: from('shelf') === 'serie' ? 'serie' : 'film',
+      seen: seen && typeof seen === 'object' && !Array.isArray(seen) ? Object.fromEntries(Object.entries(seen).filter(([, n]) => typeof n === 'string')) : {},
+      key: typeof key === 'string' ? key : '',
+    });
+  }
+  load((k) => LS.get(k, null));
+  const save = (...keys) => keys.forEach((k) => LS.set(k, state[k]));
+
+  // ---------------------------------------------------------------- the titles
+  /* A title: { id, type, name, year, genres, services, about, poster } */
+  const nameOf = (list, id) => list.find((x) => x[0] === id)[1];
+  const starters = Object.entries(STARTERS).flatMap(([service, rows]) => rows.map(([type, name, year, genres, about]) => ({
+    id: `${type}:${name}`.toLowerCase(), type, name, year: year ? String(year) : '', genres: genres.split(' '), services: [service], about, poster: '',
+  })));
+  const live = { titles: null, sig: '', busy: false, failed: '', run: 0 };
+  const titles = () => live.titles || starters;
+  /** What you can get: on your services, in your genres and not seen yet. No genres chosen means all of them. */
+  const pool = (type) => titles().filter((t) => (type === 'all' || t.type === type) && !state.seen[t.id]
+    && t.services.some((s) => state.services.includes(s)) && (!state.genres.length || t.genres.some((g) => state.genres.includes(g))));
+
+  /* The offer of today, from TMDB (which gets it from JustWatch). Only with your own key. */
+  const today = () => new Date().toDateString();
+  const signature = () => JSON.stringify([state.services, state.genres, state.key, today()]);
+  async function ask(path, params, signal) {
+    const token = state.key.length > 60, q = new URLSearchParams({ ...params, ...(!token && { api_key: state.key }) });
+    const res = await fetch(`${API}${path}?${q}`, { signal, headers: token ? { Authorization: `Bearer ${state.key}` } : {} });
+    if (!res.ok) throw Object.assign(new Error('TMDB'), { status: res.status });
+    return res.json();
+  }
+  async function loadLive() {
+    if (DEMO) return;
+    if (!state.key || !state.services.length) {
+      live.run++;
+      if (live.titles || live.busy || live.failed) { Object.assign(live, { titles: null, sig: '', busy: false, failed: '' }); resetWheel(); render(); }
+      return;
+    }
+    const sig = signature();
+    if (sig === live.sig) return;
+    const saved = LS.get('live', null), run = ++live.run;
+    if (saved && saved.sig === sig && Array.isArray(saved.titles)) { Object.assign(live, { titles: saved.titles, sig, busy: false, failed: '' }); resetWheel(); render(); return; }
+    Object.assign(live, { sig, busy: true, failed: '' });
+    resetWheel(); render();
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+    try {
+      const jobs = [];
+      for (const [type, path, col, date, name] of [['film', 'movie', 2, 'release_date', 'title'], ['serie', 'tv', 3, 'first_air_date', 'name']]) {
+        const wanted = GENRES.filter((g) => state.genres.includes(g[0])).flatMap((g) => g[col]);
+        if (state.genres.length && !wanted.length) continue; // TMDB has no such genre for series
+        const found = (await ask(`watch/providers/${path}`, { watch_region: 'NL' }, stop.signal)).results || [];
+        for (const [service, label, number] of SERVICES) {
+          if (!state.services.includes(service)) continue;
+          const at = found.find((p) => p.provider_id === number) || found.find((p) => p.provider_name.toLowerCase() === label.toLowerCase());
+          if (!at) continue;
+          for (const page of [1, 2, 3]) {
+            jobs.push(ask(`discover/${path}`, { language: 'nl-NL', watch_region: 'NL', with_watch_providers: at.provider_id, with_watch_monetization_types: 'flatrate|free|ads', sort_by: 'popularity.desc', 'vote_count.gte': service === 'npo' || service === 'videoland' ? 3 : 80, include_adult: false, page, ...(wanted.length && { with_genres: wanted.join('|') }) }, stop.signal)
+              .then((j) => (j.results || []).map((r) => ({
+                id: `${type}:${r.id}`, type, name: String(r[name] || ''), year: String(r[date] || '').slice(0, 4), services: [service],
+                genres: GENRES.filter((g) => g[col].some((n) => (r.genre_ids || []).includes(n))).map((g) => g[0]), about: String(r.overview || '').slice(0, 320), poster: /^\/[\w.-]+$/.test(r.poster_path || '') ? r.poster_path : '',
+              }))));
+          }
+        }
+      }
+      const all = new Map();
+      for (const t of (await Promise.all(jobs)).flat()) {
+        if (!t.name || !t.genres.length) continue;
+        const twin = all.get(t.id);
+        if (!twin) all.set(t.id, t); else if (!twin.services.includes(t.services[0])) twin.services.push(t.services[0]);
+      }
+      if (run !== live.run) return;
+      if (!all.size) throw new Error('empty');
+      Object.assign(live, { titles: [...all.values()], busy: false });
+      LS.set('live', { sig, titles: live.titles });
+    } catch (e) {
+      if (run !== live.run) return;
+      stop.abort();
+      Object.assign(live, { titles: null, busy: false, failed: e.status === 401 ? 'De sleutel klopt niet. Kijk hem na bij TMDB.' : 'Het live aanbod ophalen lukt nu niet. Je ziet de vaste selectie.' });
+      if (e.status !== 401) setTimeout(() => { if (run === live.run) live.sig = ''; }, 30000); // may try again after a while
+    } finally { clearTimeout(timer); }
+    resetWheel(); render();
+  }
+
+  // ---------------------------------------------------------------- the wheel
+  /** A whole number from 0 up to n, every one with exactly the same chance. */
+  function randomBelow(n) {
+    if (!window.crypto || !crypto.getRandomValues) return Math.floor(Math.random() * n);
+    const limit = Math.floor(2 ** 32 / n) * n, box = new Uint32Array(1);
+    do crypto.getRandomValues(box); while (box[0] >= limit);
+    return box[0] % n;
+  }
+  /** `count` different ones, in random order. */
+  function draw(items, count) {
+    const from = [...items], out = [];
+    while (out.length < count && from.length) out.push(from.splice(randomBelow(from.length), 1)[0]);
+    return out;
+  }
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const SLICES = 8;
+  const wheel = { on: [], at: 0, spinning: null, winner: null };
+  const COLORS = [['#C2185B', '#fff'], ['#FFD0E0', '#2B0F1C'], ['#FFC94D', '#2B0F1C'], ['#FF8DB4', '#2B0F1C']];
+  /** At most two lines; what doesn't fit ends in dots. */
+  function wrap(name, max) {
+    const lines = [''];
+    for (const w of name.split(' ')) {
+      const l = lines.at(-1), next = l ? `${l} ${w}` : w;
+      if (next.length <= max || !l) lines[lines.length - 1] = next; else lines.push(w);
+    }
+    const cut = (s, more) => (s.length > max || more ? `${s.slice(0, max - 1).replace(/[\s,:.&-]+$/, '')}…` : s);
+    return lines.length < 3 ? lines.map((l) => cut(l)) : [cut(lines[0]), cut(lines[1], true)];
+  }
+  /* The arrow is on the right, so the chosen title ends up the right way up. Slice i has its middle at i × size. */
+  function wheelSVG() {
+    const n = wheel.on.length, size = 360 / n, p = (deg, r) => `${(Math.cos(deg * Math.PI / 180) * r).toFixed(2)} ${(Math.sin(deg * Math.PI / 180) * r).toFixed(2)}`;
+    return `<svg viewBox="-100 -100 200 200" aria-hidden="true"><circle r="99" fill="var(--rim)"/><circle r="95" fill="var(--card)"/>${wheel.on.map((t, i) => {
+      const [bg, ink] = COLORS[n % 4 === 1 && i === n - 1 && n > 1 ? 1 : i % 4], lines = wrap(t.name, 13), a = i * size, long = Math.max(...lines.map((l) => l.length)), fs = long > 11 ? 7.3 : long > 9 ? 8.4 : 9.8;
+      const shape = n === 1 ? `<circle r="95" fill="${bg}"/>` : `<path d="M0 0L${p(a - size / 2, 95)}A95 95 0 0 1 ${p(a + size / 2, 95)}Z" fill="${bg}"/>`;
+      return `<g class="slice" data-i="${i}">${shape}<text transform="rotate(${a})" text-anchor="end" fill="${ink}" font-size="${fs}">${lines.map((l, k) => `<tspan x="84" y="${((k - (lines.length - 1) / 2) * fs * 1.08 + fs * 0.35).toFixed(2)}">${esc(l)}</tspan>`).join('')}</text></g>`;
+    }).join('')}${[...Array(24)].map((_, i) => `<circle cx="${p(i * 15, 97).split(' ')[0]}" cy="${p(i * 15, 97).split(' ')[1]}" r="1.1" fill="#fff" opacity=".85"/>`).join('')}</svg>`;
+  }
+  function resetWheel() {
+    if (wheel.spinning) wheel.spinning.cancel();
+    Object.assign(wheel, { on: draw(pool(state.type), SLICES), at: 0, spinning: null, winner: null });
+    $('disc').style.transform = '';
+    document.querySelectorAll('.confetti').forEach((x) => x.remove());
+  }
+  function spin() {
+    const from = pool(state.type);
+    if (from.length < 2 || wheel.spinning || live.busy) return;
+    if (wheel.winner) wheel.on = draw(from, SLICES); // every next turn gets new titles
+    const n = wheel.on.length, size = 360 / n, pick = randomBelow(n), won = wheel.on[pick];
+    wheel.winner = null;
+    // the pick is made first; the wheel then turns until that slice is at the arrow
+    let to = -pick * size + (Math.random() - 0.5) * size * 0.7;
+    const start = ((wheel.at % 360) + 360) % 360;
+    while (to < start + (calm.matches ? 0 : 1800)) to += 360;
+    const land = () => {
+      wheel.at = to; wheel.spinning = null; wheel.winner = won;
+      $('disc').style.transform = `rotate(${to}deg)`;
+      render();
+      $('say').textContent = '';
+      setTimeout(() => { if (wheel.winner === won) $('say').textContent = `Dit wordt het: ${won.name}`; }, 60);
+      if (!calm.matches) { confetti(); if (navigator.vibrate) navigator.vibrate(18); }
+    };
+    if (calm.matches || !$('disc').animate) { land(); return; }
+    const move = $('disc').animate([{ transform: `rotate(${start}deg)` }, { transform: `rotate(${to}deg)` }], { duration: 4600, easing: 'cubic-bezier(.15, .7, .1, 1)', fill: 'forwards' });
+    wheel.spinning = move;
+    move.onfinish = () => { if (wheel.spinning !== move) return; land(); move.cancel(); };
+    render();
+  }
+  function confetti() {
+    const el = document.createElement('div'), r = (a, b) => a + Math.random() * (b - a);
+    el.className = 'confetti';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = [...Array(26)].map((_, i) => {
+      const round = i % 3 === 0, w = round ? r(8, 12) : r(6, 9);
+      return `<i style="--c:${['#EC3F7F', '#FFC83D', '#2FA35A', '#4B8BF5', '#FF9DC0'][i % 5]};--w:${w}px;--h:${round ? w : r(12, 18)}px;--x:${r(-190, 190)}px;--y:${r(-230, -50)}px;--r:${r(-260, 260)}deg;--t:${r(1.2, 1.9)}s"></i>`;
+    }).join('');
+    $('wheel-card').appendChild(el);
+    setTimeout(() => el.remove(), 2000);
+  }
+
+  // ---------------------------------------------------------------- icons
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const icon = (d, w = 1.9) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const ICON = {
+    close: icon('M6 6l12 12M18 6 6 18', 2.4), check: icon('M5 12.5l4.5 4.5L19 7.5', 3), turn: icon('M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5', 2.4),
+    chevron: '<svg class="chevron" viewBox="0 0 8 13" aria-hidden="true"><path d="M1.5 1.5 6.5 6.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  /** The logo: kiesje in Inter Black, with a little molar as the dot on the j. */
+  const WORDMARK = `<svg class="wordmark" viewBox="0 -880 3000 1100" role="img" aria-label="kiesje"><path fill="currentColor" d="M49.8 0H246.1V-155.3L275.4 -192.4L386.7 0H610.4L419.9 -306.6L605.5 -545.9H384.8L252.9 -362.3H246.1V-727.5H49.8ZM656.2 0H852.5V-545.9H656.2ZM753.9 -601.6C807.1 -601.6 850.6 -641.6 850.6 -691.4C850.6 -741.2 807.1 -781.2 753.9 -781.2C700.7 -781.2 657.2 -741.2 657.2 -691.4C657.2 -641.6 700.7 -601.6 753.9 -601.6ZM1213.9 9.8C1353 9.8 1444.8 -51.8 1472.7 -149.9L1299.8 -175.3C1288.1 -145 1257.8 -127.9 1217.8 -127.9C1163.6 -127.9 1127.4 -160.2 1125 -227.5H1480.5V-272.5C1480.5 -446.3 1374 -552.7 1209 -552.7C1040 -552.7 932.6 -440.4 932.6 -271.5C932.6 -94.7 1038.6 9.8 1213.9 9.8ZM1126.5 -335C1132.3 -386.7 1161.1 -415 1210.9 -415C1260.7 -415 1289.6 -386.7 1295.4 -335ZM1802.2 9.8C1958 9.8 2071.3 -63.5 2071.3 -180.7C2071.3 -261.2 2016.6 -308.6 1905.3 -328.1L1793.9 -347.7C1752.9 -355 1742.2 -370.6 1742.2 -386.7C1742.2 -409.2 1769 -421.9 1802.7 -421.9C1840.8 -421.9 1872.1 -405.8 1880.9 -370.1L2053.7 -395C2036.6 -494.1 1943.4 -552.7 1798.8 -552.7C1642.6 -552.7 1546.9 -488.8 1546.9 -375C1546.9 -289.1 1602.1 -234.9 1712.9 -214.8L1809.6 -197.3C1852.5 -189.5 1872.1 -178.2 1872.1 -157.2C1872.1 -134.8 1849.6 -123 1811 -123C1755.4 -123 1728.5 -147 1715.8 -189.9L1534.2 -163.6C1552.7 -56.2 1653.8 9.8 1802.2 9.8ZM2146.5 -545.9V14.6C2146.5 45.9 2132.3 59.6 2085 59.6H2062.5V204.1H2102.5C2246.1 204.1 2342.8 162.1 2342.8 18.6V-545.9ZM2704.1 9.8C2843.3 9.8 2935.1 -51.8 2962.9 -149.9L2790 -175.3C2778.3 -145 2748 -127.9 2708 -127.9C2653.8 -127.9 2617.7 -160.2 2615.2 -227.5H2970.7V-272.5C2970.7 -446.3 2864.3 -552.7 2699.2 -552.7C2530.3 -552.7 2422.9 -440.4 2422.9 -271.5C2422.9 -94.7 2528.8 9.8 2704.1 9.8ZM2616.7 -335C2622.6 -386.7 2651.4 -415 2701.2 -415C2751 -415 2779.8 -386.7 2785.6 -335Z"/><path transform="translate(2245 -622)" d="M0 -190C22 -222 62 -240 98 -226C146 -206 148 -146 128 -102C116 -74 112 0 72 0C40 0 44 -76 0 -76C-44 -76 -40 0 -72 0C-112 0 -116 -74 -128 -102C-148 -146 -146 -206 -98 -226C-62 -240 -22 -222 0 -190Z" fill="var(--logo)"/></svg>`;
+  const NAV = [
+    ['pick', 'Draaien', 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 3.500v6M12 14.500v6M3.500 12h6M14.500 12h6M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z'],
+    ['discover', 'Ontdekken', 'M5.500 4.500h13A2 2 0 0 1 20.500 6.500v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8.500 20h7M10.500 8.200v4.600l3.800-2.300z'],
+    ['settings', 'Instellingen', 'M4 7.5h8M17 7.5h3M4 16.5h3M12 16.5h8M14.5 5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM9.5 14a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z'],
+  ];
+
+  // ---------------------------------------------------------------- the tabs
+  const segment = (action, options, current, label) => `<div class="segment${options.length === 2 ? ' two' : ''}" role="group" aria-label="${label}">${options.map(([id, l]) => `<button data-action="${action}" data-id="${id}" aria-pressed="${id === current}" class="${id === current ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const servicesText = (t) => t.services.map((s) => nameOf(SERVICES, s)).join(', ');
+  const kindText = (t) => [t.type === 'film' ? 'Film' : 'Serie', t.year].filter(Boolean).join(' · ');
+  const blank = (title, text, button) => `<div class="blank">${figure('empty')}<h2>${title}</h2><p>${text}</p>${button ? `<button class="primary-button" data-action="tab" data-id="settings">${button}</button>` : ''}</div>`;
+  const noServices = () => blank('Welke diensten heb je?', 'Kies je streamingdiensten en genres, dan weet kiesje waar het uit kan kiezen.', 'Kies je diensten');
+  const nothing = () => blank('Niets gevonden', 'Er past niets bij deze diensten en genres. Kies er een paar bij.', 'Pas je keuzes aan');
+  const note = () => (live.failed ? `<p class="section-footer warn">${live.failed}</p>` : '');
+
+  function renderPick() {
+    const n = pool(state.type).length, ready = state.services.length && n;
+    setHTML('type', segment('type', [['all', 'Alles'], ['film', 'Films'], ['serie', 'Series']], state.type, 'Wat wil je zien?'));
+    $('type').hidden = !state.services.length;
+    $('wheel-card').hidden = $('spin').hidden = !ready;
+    setHTML('pick-blank', !state.services.length ? noServices() : !n ? nothing() : '');
+    if (!ready) return;
+    const w = wheel.winner, spinning = !!wheel.spinning;
+    $('wheel-card').dataset.mood = live.busy || spinning ? 'spin' : w ? 'good' : 'calm';
+    setHTML('disc', wheelSVG());
+    document.querySelectorAll('.slice').forEach((s) => s.classList.toggle('off', !!w && wheel.on[s.dataset.i] !== w));
+    setHTML('hub', figure(live.busy || spinning ? 'spin' : w ? 'good' : 'calm', true));
+    setHTML('result', w ? `<button class="won" data-action="title" data-id="${esc(w.id)}"><span><small>${esc(kindText(w))} · ${esc(servicesText(w))}</small><b>${esc(w.name)}</b></span>${ICON.chevron}</button>`
+      : `<div class="ask"><b>${live.busy ? 'Aanbod ophalen' : spinning ? 'Even kiezen' : 'Wat gaan we kijken?'}</b><small>${live.failed ? esc(live.failed) : live.busy ? 'Een paar tellen' : n === 1 ? 'Er is nog maar één titel over. Kies er genres of diensten bij.' : `Uit ${n} titels op jouw diensten`}</small></div>`);
+    setHTML('spin', `${ICON.turn}<span>${spinning ? 'Even kiezen' : w ? 'Draai nog een keer' : 'Draai het rad'}</span>`);
+    for (const id of ['spin', 'hub']) if (spinning || live.busy || n < 2) $(id).setAttribute('aria-disabled', 'true'); else $(id).removeAttribute('aria-disabled');
+  }
+
+  const tile = (t, genre, big) => `<span class="tile g-${genre}${big ? ' big' : ''}"><b>${esc(t.name)}</b><small>${esc(servicesText(t))}</small>${t.poster ? `<img src="${POSTER}${t.poster}" alt="" loading="lazy">` : ''}</span>`;
+  let mix = {}; // the order of the titles on the shelves, until you ask for others
+  function renderDiscover() {
+    const all = pool(state.shelf), shelves = GENRES.filter((g) => !state.genres.length || state.genres.includes(g[0])).map(([id, name]) => {
+      const items = all.filter((t) => t.genres.includes(id));
+      for (const t of items) mix[t.id] ??= Math.random();
+      return { id, name, items: items.sort((a, b) => mix[a.id] - mix[b.id]) };
+    });
+    const full = shelves.filter((s) => s.items.length), none = shelves.filter((s) => !s.items.length).map((s) => s.name.toLowerCase());
+    setHTML('tab-discover', `${segment('shelf', [['film', 'Films'], ['serie', 'Series']], state.shelf, 'Films of series')}
+      ${!state.services.length ? noServices() : live.busy ? blank('Aanbod ophalen', 'Een paar tellen.') : !full.length ? nothing() : `<div class="page-head"><h1>${state.shelf === 'film' ? 'Films' : 'Series'} voor jou</h1><button class="other" data-action="other">${ICON.turn}Andere</button></div>${note()}
+      ${full.map((s) => `<section class="shelf"><h2>${s.name}</h2><div class="cards" id="cards-${s.id}">${s.items.slice(0, 12).map((t) => `<button class="card" data-action="title" data-id="${esc(t.id)}" data-genre="${s.id}" aria-label="${esc(`${t.name}, ${kindText(t)}, ${servicesText(t)}`)}">${tile(t, s.id)}<span class="under">${esc(t.poster ? t.name : t.year || (t.type === 'film' ? 'Film' : 'Serie'))}</span></button>`).join('')}</div></section>`).join('')}
+      ${none.length ? `<p class="section-footer">Geen ${state.shelf === 'film' ? 'films' : 'series'} gevonden bij ${none.join(', ')}.</p>` : ''}`}`);
+  }
+
+  const lostText = 'Bewaren lukt niet op dit toestel. Je keuzes verdwijnen als je kiesje sluit.';
+  function renderSettings() {
+    const chips = (action, list, on) => `<div class="chips">${list.map(([id, name]) => `<button data-action="${action}" data-id="${id}" aria-pressed="${on.includes(id)}" class="${on.includes(id) ? 'on' : ''}">${on.includes(id) ? ICON.check : ''}${name}</button>`).join('')}</div>`;
+    const seen = Object.keys(state.seen).length, counts = state.services.length ? `${pool('film').length} films en ${pool('serie').length} series` : '';
+    const thin = !live.titles && state.services.filter((s) => STARTERS[s].length < 10).map((s) => nameOf(SERVICES, s));
+    setHTML('tab-settings', `<div class="page-head"><h1>Instellingen</h1></div>
+      ${kept ? '' : `<p class="section-footer warn first">${lostText}</p>`}
+      <div class="section-title first">Mijn streamingdiensten</div>${chips('service', SERVICES, state.services)}
+      ${thin && thin.length ? `<p class="section-footer">Voor ${thin.join(', ').replace(/, ([^,]*)$/, ' en $1')} staan er nog weinig titels in. Het live aanbod hieronder lost dat op.</p>` : ''}
+      <div class="section-title">Genres die ik leuk vind</div>${chips('genre', GENRES, state.genres)}
+      <p class="section-footer">${state.genres.length ? '' : 'Niets gekozen, dus alle genres doen mee. '}${counts ? `Nu ${counts} om uit te kiezen.` : ''}</p>
+      <div class="section-title">Live aanbod</div>
+      ${DEMO ? '<div class="group"><div class="row">In dit voorbeeld kiest kiesje uit een vaste selectie. Het live aanbod werkt pas als de app op internet staat.</div></div>'
+    : state.key ? `<div class="group list"><div class="row"><span>${live.busy ? 'Aanbod ophalen' : live.titles ? 'Staat aan' : 'Nu even niet'}</span><span class="row-value">${live.titles ? `${live.titles.length} titels` : ''}</span></div><button class="row danger" data-action="forget-key"><span>Verwijder de sleutel</span></button></div>${note()}`
+      : '<div class="group"><input class="field" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Sleutel van TMDB" placeholder="Plak hier je TMDB-sleutel"></div><button class="primary-button wide" data-action="save-key">Zet het live aanbod aan</button><p class="section-footer">Nu kiest kiesje uit een vaste selectie. Met een gratis sleutel van <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a> ziet het wat er vandaag in Nederland op jouw diensten staat. De sleutel blijft op dit toestel.</p>'}
+      ${seen ? `<div class="section-title">Al gezien</div><div class="group list"><div class="row"><span>Verborgen titels</span><span class="row-value">${seen}</span></div><button class="row" data-action="clear-seen"><span>Laat alles weer meedoen</span></button></div>` : ''}
+      <div class="section-title">Weergave</div>${segment('theme', [['auto', 'Automatisch'], ['light', 'Licht'], ['dark', 'Donker']], state.theme, 'Weergave')}
+      <div class="section-title">Over</div><p class="section-footer first">kiesje ${VERSION}. Het aanbod van streamingdiensten verandert. Tik bij een titel op Waar te kijken om het na te gaan.${DEMO ? '' : ' This product uses the TMDB API but is not endorsed or certified by TMDB. Gegevens over waar je kunt kijken komen van JustWatch.'}</p>`);
+  }
+
+  // ---------------------------------------------------------------- the page
+  let tab = 'pick', sheet = null, sheetFrom = null, scroller = null, toastTimer = 0, undo = null;
+  const tabScroll = {}, drawn = {};
+  const $ = (id) => document.getElementById(id);
+  /** Only touches the page where something changed, so the character keeps moving smoothly. */
+  function setHTML(id, html) { if (drawn[id] !== html) { drawn[id] = html; $(id).innerHTML = html; } }
+
+  function build() {
+    $('app').innerHTML = `${FIGURE_DEFS}<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+      <main id="scroller" class="scroller"><div class="page"><header class="top">${WORDMARK}<span id="count"></span></header>
+        <div data-tab="pick" id="tab-pick"><div id="type"></div><div id="pick-blank"></div>
+          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin" aria-label="Draai het rad"></button></div></div><div class="result" id="result"></div></section>
+          <button class="primary-button wide spin" id="spin" data-action="spin"></button><div class="sr" id="say" role="status"></div></div>
+        <div data-tab="discover" id="tab-discover" hidden></div><div data-tab="settings" id="tab-settings" hidden></div></div></main>
+      <nav class="nav" aria-label="Navigatie">${NAV.map(([id, label, d]) => `<button data-action="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('')}</nav>
+      <div class="dim" id="dim" data-action="close" hidden></div>
+      <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1" hidden><div class="sheet-grab" aria-hidden="true"></div>
+        <header class="sheet-head"><h2 id="sheet-title"></h2><button class="round-button" data-action="close" aria-label="Sluit">${ICON.close}</button></header><div class="sheet-body" id="sheet-body"></div></section>
+      <div class="toast" id="toast" role="status"></div>`;
+    scroller = $('scroller');
+    resetWheel();
+  }
+  function render() {
+    // a redrawn button keeps the focus, and a redrawn shelf its place
+    const was = document.activeElement, key = was && was.dataset && was.dataset.action ? `[data-action="${was.dataset.action}"]${was.dataset.id ? `[data-id="${CSS.escape(was.dataset.id)}"]` : ''}` : '';
+    const typed = $('key') && $('key').value, places = [...document.querySelectorAll('.cards')].map((c) => [c.id, c.scrollLeft]);
+    document.querySelector('.page').classList.toggle('fit', tab === 'pick');
+    for (const s of document.querySelectorAll('[data-tab]')) s.hidden = s.dataset.tab !== tab;
+    $('count').textContent = state.services.length > 2 ? `${state.services.length} diensten` : state.services.map((s) => nameOf(SERVICES, s)).join(' en ');
+    ({ pick: renderPick, discover: renderDiscover, settings: renderSettings })[tab]();
+    fitWheel();
+    if (typed && $('key')) $('key').value = typed;
+    for (const [id, left] of places) if ($(id)) $(id).scrollLeft = left;
+    for (const b of document.querySelectorAll('.nav button')) {
+      b.classList.toggle('on', b.dataset.id === tab);
+      if (b.dataset.id === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
+    if (key && !was.isConnected && !sheet) { const el = document.querySelector(key); if (el) el.focus({ preventScroll: true }); }
+  }
+  /** As large as fits in the card. */
+  function fitWheel() { const s = $('space'); if (tab === 'pick' && s.clientWidth) $('wheel').style.setProperty('--size', `${Math.floor(Math.min(s.clientWidth - 26, s.clientHeight, 440))}px`); }
+  function showTab(next) {
+    if (next === tab) { scroller.scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); return; }
+    tabScroll[tab] = scroller.scrollTop;
+    tab = next;
+    render();
+    scroller.scrollTop = tabScroll[tab] || 0;
+    if (tab !== 'settings') loadLive(); // your choices are complete now
+  }
+
+  function openSheet(id, genre) {
+    const t = titles().find((x) => x.id === id);
+    if (!t) return;
+    const el = $('sheet'), dim = $('dim'), g = genre || t.genres[0];
+    sheetFrom = document.activeElement;
+    sheet = { id };
+    $('toast').classList.remove('open');
+    $('sheet-title').textContent = kindText(t);
+    $('sheet-body').innerHTML = `<div class="about">${tile(t, g, true)}<h3>${esc(t.name)}</h3><p>${esc(t.about || 'Er is nog geen beschrijving in het Nederlands.')}</p>
+      <div class="group list"><div class="row"><span>Te zien op</span><span class="row-value">${esc(servicesText(t))}</span></div><div class="row"><span>Genre</span><span class="row-value">${t.genres.map((x) => nameOf(GENRES, x)).join(', ')}</span></div></div></div>
+      <a class="primary-button wide" href="https://www.justwatch.com/nl/zoek?q=${encodeURIComponent(t.name)}" target="_blank" rel="noopener">Waar te kijken</a>
+      <button class="primary-button wide quiet" data-action="seen" data-id="${esc(t.id)}">Al gezien, verberg deze</button>`;
+    el.hidden = dim.hidden = false;
+    $('sheet-body').scrollTop = 0;
+    el.getBoundingClientRect(); // so that it slides from below
+    el.classList.add('open'); dim.classList.add('open');
+    markSheet();
+    el.focus({ preventScroll: true });
+  }
+  function closeSheet() {
+    if (!sheet) return;
+    const el = $('sheet'), dim = $('dim');
+    document.activeElement.blur();
+    sheet = null;
+    el.classList.remove('open'); dim.classList.remove('open');
+    markSheet();
+    if (sheetFrom && sheetFrom.isConnected) sheetFrom.focus({ preventScroll: true });
+    setTimeout(() => { if (!sheet) el.hidden = dim.hidden = true; }, 340);
+  }
+  /** The tab behind an open sheet can't be used, and the bar at the top gets just as dark. */
+  function markSheet() { document.querySelectorAll('#scroller, .nav').forEach((x) => { x.inert = !!sheet; }); applyTheme(); }
+
+  function toast(text, back) {
+    const el = $('toast');
+    undo = back || null;
+    el.innerHTML = `<span>${esc(text)}</span>${back ? '<button data-action="undo">Zet terug</button>' : ''}`;
+    el.classList.add('open');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('open'), back ? 6000 : 3500);
+  }
+
+  /** Same as in buitje and restje: iOS can make the page taller than the visible screen in a Home Screen app. */
+  function fitScreen() {
+    const root = document.documentElement, full = root.clientHeight;
+    let visible = Math.min(full, window.innerHeight || full);
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;width:0;height:env(safe-area-inset-top);visibility:hidden';
+    document.body.appendChild(probe);
+    const topInset = probe.offsetHeight;
+    probe.remove();
+    const s = window.screen, long = Math.max(s.width, s.height), portrait = window.innerWidth <= Math.min(s.width, s.height) + 1;
+    if (navigator.standalone && /iPhone/.test(navigator.userAgent) && portrait && topInset < 1 && visible > long - 20) {
+      visible = long - ({ 667: 20, 736: 20, 812: 50, 844: 47, 926: 47, 896: 48, 852: 59, 932: 59, 912: 68 }[long] || 62);
+    }
+    const cut = Math.max(0, Math.round(full - visible));
+    root.style.setProperty('--cut', `${cut}px`);
+    if (cut > 0 && long > 740) root.style.setProperty('--safe-bottom', '34px'); else root.style.removeProperty('--safe-bottom');
+    document.querySelector('.page').classList.toggle('small', visible < 740);
+    document.querySelector('.page').classList.toggle('tiny', visible < 620);
+    fitWheel();
+  }
+
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  /** Automatisch follows the phone; Licht and Donker always win. */
+  function applyTheme() {
+    const viewer = DEMO && document.documentElement.dataset.theme; // the preview's own light/dark button
+    const dark = state.theme === 'dark' || (state.theme !== 'light' && (viewer ? viewer === 'dark' : systemDark.matches));
+    document.documentElement.classList.toggle('dark', dark);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = sheet ? (dark ? '#1B0710' : '#AA8590') : dark ? '#35111F' : '#FBE0EA';
+  }
+
+  // ---------------------------------------------------------------- actions
+  const toggle = (key, id) => { state[key] = state[key].includes(id) ? state[key].filter((x) => x !== id) : [...state[key], id]; const could = kept; save(key); resetWheel(); render(); if (could && !kept) toast(lostText); };
+  const ACTIONS = {
+    spin, close: closeSheet, tab: (el) => showTab(el.dataset.id),
+    undo() { if (undo) undo(); undo = null; $('toast').classList.remove('open'); render(); },
+    title: (el) => openSheet(el.dataset.id, el.dataset.genre),
+    type(el) { state.type = el.dataset.id; save('type'); resetWheel(); render(); },
+    shelf(el) { state.shelf = el.dataset.id; save('shelf'); render(); document.querySelectorAll('.cards').forEach((c) => { c.scrollLeft = 0; }); },
+    other() { mix = {}; render(); document.querySelectorAll('.cards').forEach((c) => { c.scrollLeft = 0; }); },
+    service: (el) => toggle('services', el.dataset.id), genre: (el) => toggle('genres', el.dataset.id),
+    seen(el) {
+      const t = titles().find((x) => x.id === el.dataset.id);
+      state.seen = { ...state.seen, [t.id]: t.name };
+      save('seen'); closeSheet(); resetWheel(); render();
+      toast(`${t.name} is verborgen.`, () => { const { [t.id]: gone, ...rest } = state.seen; state.seen = rest; save('seen'); resetWheel(); });
+    },
+    'clear-seen'() { const old = state.seen; state.seen = {}; save('seen'); resetWheel(); render(); toast('Alles doet weer mee.', () => { state.seen = old; save('seen'); resetWheel(); }); },
+    'save-key'() {
+      const key = $('key').value.trim();
+      if (!/^([0-9a-f]{32}|[\w-]+\.[\w-]+\.[\w-]+)$/i.test(key)) { toast('Dat lijkt geen TMDB-sleutel. Kopieer hem nog eens.'); return; }
+      $('key').value = '';
+      state.key = key; save('key');
+      if (!state.services.length) toast('Kies ook je streamingdiensten.');
+      render(); loadLive();
+    },
+    'forget-key'() { state.key = ''; save('key'); LS.set('live', null); loadLive(); render(); },
+    theme(el) { state.theme = el.dataset.id; save('theme'); applyTheme(); render(); },
+  };
+  document.addEventListener('click', (e) => { const el = e.target.closest('[data-action]'); if (el && ACTIONS[el.dataset.action]) ACTIONS[el.dataset.action](el); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeSheet();
+    if (e.key === 'Enter' && e.target.id === 'key') { e.preventDefault(); ACTIONS['save-key'](); }
+  });
+  // a poster that doesn't load makes room for the title behind it
+  document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+  // iOS can leave the page shifted up after the keyboard closes.
+  document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('input')) window.scrollTo(0, 0); }, 50));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !wheel.spinning && !sheet && tab !== 'settings') loadLive(); }); // a new day
+  window.addEventListener('resize', fitScreen);
+  window.addEventListener('pageshow', fitScreen);
+  for (const ms of [300, 1200]) setTimeout(fitScreen, ms); // iOS settles the size shortly after launch
+  systemDark.addEventListener('change', applyTheme);
+  if (DEMO) new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // ---------------------------------------------------------------- start
+  function start(hot) {
+    if (hot && hot.state) { load((k) => hot.state[k]); if (NAV.some((n) => n[0] === hot.tab)) tab = hot.tab; }
+    build(); applyTheme(); render(); fitScreen(); loadLive();
+  }
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => ({ tab, state: { ...state, key: '' } }));
+  if (hot && hot.ready) hot.ready(start); else start(hot && hot.data);
+
+  if (!DEMO) {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* not allowed */ }
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { /* offline support unavailable */ });
+  }
+})();

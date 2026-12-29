@@ -2,7 +2,7 @@
    Everything you choose stays on the phone (localStorage). */
 (function () {
   'use strict';
-  const VERSION = '1.7';
+  const VERSION = '1.8';
   const DEMO = !!window.KIESJE_DEMO; // set only in the preview build
   const API = 'https://api.themoviedb.org/3/', POSTER = 'https://image.tmdb.org/t/p/w342';
 
@@ -205,12 +205,20 @@
      your own tap, so the buttons carry a label for a hidden switch. Up to iOS 26.4 a script may flip it as well. */
   const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const TAP = IOS ? '<label class="tap" for="haptic" aria-hidden="true"></label>' : '';
-  let ticked = 0;
+  /* While your finger is on the wheel it rests on a second, see-through switch (the grip). Every tick moves that switch
+     so that your finger is on its other half; the next bit of movement then flips it, as if you slid it yourself. */
+  let ticked = 0, touch = null;
+  function flipGrip() {
+    const grip = $('grip'), wide = grip.offsetWidth;
+    touch.right = !touch.right;
+    grip.style.left = `${touch.x - $('wheel').getBoundingClientRect().left - (touch.right ? 1.5 : -0.5) * wide}px`;
+    grip.getBoundingClientRect(); // in place before iOS looks where your finger is
+  }
   function tick(ms = 8) {
     const now = performance.now();
     if (now - ticked < 45) return; // faster than this feels like a buzz
     ticked = now;
-    if (navigator.vibrate) navigator.vibrate(ms); else if (IOS) $('haptic-label').click();
+    if (navigator.vibrate) navigator.vibrate(ms); else if (touch) flipGrip(); else if (IOS) $('haptic-label').click();
   }
   /** Turns the disc, with a tick for every slice that passes the arrow. */
   function turnTo(deg) {
@@ -261,15 +269,17 @@
   }
   /** Turning by hand: the disc follows your finger, and a flick throws it. */
   function holdWheel() {
-    const disc = $('disc');
+    const disc = $('grip') || $('disc');
     let held = null;
     const angle = (e) => { const r = $('wheel').getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
     disc.addEventListener('pointerdown', (e) => {
+      if ($('grip') && !touch) touch = { id: e.pointerId, x: e.clientX, right: $('grip').checked }; // also during a turn, to feel the titles pass
       if (held || e.button || !mayTurn()) return;
       held = { id: e.pointerId, x: e.clientX, y: e.clientY, last: angle(e), on: null, trail: [] };
       disc.setPointerCapture(e.pointerId);
     });
     disc.addEventListener('pointermove', (e) => {
+      if (touch && e.pointerId === touch.id) touch.x = e.clientX;
       if (!held || e.pointerId !== held.id) return;
       if (!held.on) {
         if (Math.hypot(e.clientX - held.x, e.clientY - held.y) < 6) return;
@@ -285,6 +295,7 @@
       held.trail = held.trail.filter(([t]) => e.timeStamp - t < 100);
     });
     const release = (e) => {
+      if (touch && e.pointerId === touch.id) { touch = null; $('grip').style.left = ''; }
       if (!held || e.pointerId !== held.id) return;
       const { on, trail } = held;
       held = null;
@@ -433,7 +444,7 @@
     $('app').innerHTML = `${FIGURE_DEFS}<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
       <main id="scroller" class="scroller"><div class="page"><header class="top">${WORDMARK}<span id="count"></span></header>
         <div data-tab="pick" id="tab-pick"><div id="source"></div><div id="type"></div><div id="pick-blank"></div>
-          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div><div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
+          <section class="wheel-card" id="wheel-card"><div class="space" id="space"><div class="wheel" id="wheel"><div class="disc" id="disc"></div>${IOS ? '<input type="checkbox" switch class="grip" id="grip" tabindex="-1" aria-hidden="true">' : ''}<div class="arrow" aria-hidden="true"></div><button class="hub" id="hub" data-action="spin"><span class="in" id="hub-in"></span>${TAP}</button></div></div><div class="result" id="result"></div></section>
           <button class="primary-button wide spin" id="spin" data-action="spin"><span class="in" id="spin-in"></span>${TAP}</button><div class="sr" id="say" role="status"></div></div>
         <div data-tab="discover" id="tab-discover" hidden></div><div data-tab="list" id="tab-list" hidden></div><div data-tab="seen" id="tab-seen" hidden></div><div data-tab="settings" id="tab-settings" hidden></div></div></main>
       <nav class="nav" id="nav">${NAV.map(([id, , d]) => `<button data-action="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span></span></button>`).join('')}</nav>

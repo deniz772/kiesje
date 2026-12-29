@@ -1,7 +1,7 @@
 /* kiesje: keeps the app working without internet.
    The newest version comes first; the saved copy is used when the network is slow or gone.
    Every app on the same github.io address shares its caches, so this only touches its own. */
-const CACHE = 'kiesje-1.7';
+const CACHE = 'kiesje-1.8';
 const FILES = ['./', 'style.css', 'figures.js', 'titles.js', 'english.js', 'app.js', 'manifest.webmanifest',
   'fonts/google-sans-400.woff', 'fonts/google-sans-500.woff', 'fonts/google-sans-600.woff', 'fonts/google-sans-700.woff',
   'icons/icon-192.png', 'icons/apple-touch-icon.png'];
